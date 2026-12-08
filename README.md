@@ -1,41 +1,79 @@
+<div align="center">
+
+<img src="docs/icon.png" width="128" height="128" alt="CastMetal App Icon" />
+
 # CastMetal
 
-A native, zero-bloat macOS HDMI / UVC capture card monitor built with **Swift 6**, **SwiftUI**, **AVFoundation**, **Metal**, and **MetalFX**.
+**Zero-latency native macOS HDMI / UVC capture card monitor with MetalFX upscaling, 2x motion-compensated frame generation, and XDR highlight boost.**
 
-CastMetal turns your Mac into a low-latency external display for game consoles and HDMI sources with zero-copy GPU rendering, real-time motion-compensated frame generation, MetalFX spatial upscaling, lip-sync audio delay, and an unobstructed borderless viewer.
+[![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/froziiik/CastMetal/releases/latest)
+[![Universal](https://img.shields.io/badge/Arch-Apple%20Silicon%20%26%20Intel-111111?style=flat-square)](https://github.com/froziiik/CastMetal/releases/latest)
+[![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)](https://swift.org)
+[![Metal](https://img.shields.io/badge/GPU-Metal%20%26%20MetalFX-5E5CE6?style=flat-square)](https://developer.apple.com/metal/)
+[![Release](https://img.shields.io/github/v/release/froziiik/CastMetal?style=flat-square&color=30D158)](https://github.com/froziiik/CastMetal/releases/latest)
+[![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0-orange?style=flat-square)](LICENSE)
+
+[Download Latest](https://github.com/froziiik/CastMetal/releases/latest) · [Features](#features) · [Architecture](#pipeline) · [Shortcuts](#keyboard-shortcuts) · [Build from Source](#building-from-source)
+
+</div>
+
+---
+
+CastMetal turns your MacBook or Apple Silicon Mac into a dedicated, distraction-free external monitor for game consoles (Xbox, PlayStation, Switch) and HDMI sources. It bypasses bloated capture software and video encoding queues, mapping raw UVC frames straight into unified GPU memory for near-monitor latency.
 
 ## Features
 
-- **Zero-Latency UVC Capture (`AVFoundation`)**
-  - Auto-detects external USB/UVC video and audio capture devices with hot-plug support.
-  - Automatically locks the highest supported resolution and frame-rate tier (e.g., `1080p60` / `4K60`) with `alwaysDiscardsLateVideoFrames = true`.
-  - Source blacklisting to permanently hide unwanted devices (built-in webcam, Continuity Camera, virtual cams, or built-in mics) and restore them anytime in Settings.
-- **Zero-Copy Metal Rendering Pipeline**
-  - Maps `CVPixelBuffer`s directly to GPU textures via `CVMetalTextureCache` (`BGRA` and bi-planar `YCbCr` BT.709/BT.601) and renders onto a `CAMetalLayer`.
-  - HDMI **RGB Limited (16–235)** vs **Full (0–255)** range correction, contrast, luminance-preserving vibrance, SDR-to-HDR brightness boost, and EDR support.
-  - **MetalFX Spatial Upscaling (`MTLFXSpatialScaler`)** for crisp Retina upscaling.
-  - Optional **Retro CRT Shader** (scanlines, RGB aperture grille, subtle screen curvature).
-- **Motion-Compensated Frame Generation (`⌘G`)**
-  - GPU optical-flow estimation and bidirectional occlusion-aware warp synthesis (`t - 0.5`) to double effective frame rate (e.g., 30→60 FPS or 60→120 FPS), plus an optional macOS 26+ `MTLFXFrameInterpolator` backend.
-  - **Static Scene Auto-Pause** pauses interpolation on pause menus and loading screens.
-  - Paced presentation with `60Hz / 90Hz / 120Hz` refresh lock.
-- **Audio Lip-Sync Delay (`AVAudioEngine`)**
-  - Routes capture audio through a lock-free stereo Float32 ring buffer with a live **0 ms – 250 ms** delay offset slider, mute, and volume controls.
-- **Pure Borderless Monitor Experience**
-  - Unobstructed viewer window with all controls moved to the top-bar menu (`MenuBarExtra`) and native macOS **Settings (`⌘,`)**.
-  - Instant **Borderless Fullscreen** (`⌘F` or double-click, `Esc` to exit) with automatic cursor hiding.
-  - Floating **Picture-in-Picture** mode (`⌘P`) and `IOPMAssertion` display-sleep prevention while streaming.
-  - Customizable **Info / FPS HUD (`⌘I`)** — individually toggle FPS, resolution, latency, GPU time, frame-time graph, and screen corner.
-  - **Lossless PNG Screenshots (`⌘S`)**, **30-second Rolling Replay Buffer (`⌘R`)**, and **Per-Game Profiles (`⌘1`–`⌘3`)**.
+### Capture & Sources
+- **Zero-Buffer UVC Capture:** Detects external USB/HDMI capture cards with hot-plug support and locks the highest supported resolution and frame-rate tier (e.g., `1080p60` / `4K60`) with `alwaysDiscardsLateVideoFrames = true`.
+- **Source Blacklisting:** Permanently hide unwanted cameras or mics (FaceTime HD, Continuity Camera, virtual cams) and restore them anytime in **Settings ▸ Sources**.
+
+### Metal, MetalFX & XDR Image Pipeline
+- **Zero-Copy GPU Rendering:** Wraps `CVPixelBuffer`s directly into Metal textures via `CVMetalTextureCache` (`BGRA` & bi-planar `YCbCr` BT.709/BT.601) onto a `CAMetalLayer`.
+- **MetalFX Spatial Upscaling:** Edge-aware `MTLFXSpatialScaler` upscaling for razor-sharp console feeds on Retina displays.
+- **Perceptual SDR → XDR Highlight Boost:** Uses `rgba16Float` / `extendedSRGB` EDR headroom to push neon signs, headlights, sunsets, and explosions into XDR brightness without washing out shadows.
+- **CAS Sharpening & 8-Bit De-Banding:** Zero-ringing Contrast-Adaptive Sharpening for soft TAA/dynamic-resolution games, plus gradient de-banding for clean night skies.
+- **HDMI RGB Range & Retro CRT:** Toggle RGB Limited (`16–235`) vs Full (`0–255`), contrast, vibrance, or enable an optional **Retro CRT** shader (scanlines, aperture grille, subtle curvature).
+- **Notch-Aware Aspect Modes:** Switch between `16:9 Fit`, `Fill Below Notch`, and `Full Fill`.
+
+### 2x Motion-Compensated Frame Generation
+- **30 → 60 FPS & 60 → 120 FPS (`⌘G`):** GPU optical-flow estimation and bidirectional occlusion-aware warp synthesis at `t - 0.5`, plus an optional macOS 26+ `MTLFXFrameInterpolator` backend.
+- **HUD & Minimap Anti-Ghosting:** Automatic static-UI detection plus optional **Bottom-Left Minimap** and **Top-Right HUD** safe zones keep UI elements razor-sharp while the 3D world interpolates smoothly.
+- **Cutscene & Static Scene Auto-Pause:** Automatically pauses interpolation during letterboxed cutscenes, pause menus, and loading screens, with `60 / 90 / 120 Hz` refresh lock.
+
+### Headphone Audio & Lip-Sync
+- **Dedicated Audio Output Routing:** Route console audio directly to wired/Bluetooth headphones, AirPods, or USB DACs independently of macOS system sound, with automatic `AVAudioEngine` hot-plug recovery.
+- **Lip-Sync Ring-Buffer Delay:** Lock-free stereo Float32 ring buffer with a live **0 – 250 ms** delay offset slider.
+- **Headphone EQ & Night Mode:** Built-in `AVAudioUnitEQ` + Dynamics Processor with **Flat**, **Night Mode** (tames explosions while keeping dialogue clear), **Cinema Bass**, and **Dialogue Clarity** presets.
+
+### Borderless Monitor & Sharing
+- **Pure Borderless Viewer:** Unobstructed video canvas controlled from the top-bar menu (`MenuBarExtra`) and native macOS **Settings (`⌘,`)**.
+- **Display & Comfort:** Instant **Borderless Fullscreen** (`⌘F` / double-click / `Esc`) with auto-hiding cursor, **Picture-in-Picture** (`⌘P`), and `IOPMAssertion` display-sleep prevention while streaming.
+- **Customizable Info / FPS HUD (`⌘I`):** Toggle individual metrics (FPS, resolution, latency, GPU time, frame-time sparkline) and choose any corner.
+- **Screenshots, Replays & Profiles:** Save lossless PNGs (`⌘S`), copy directly to clipboard (`⇧⌘C`), save 30s MP4 replays (`⌘R`) or Discord-ready `< 10 MB` clips, and switch per-game profiles (`⌘1`–`⌘3`).
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    A["HDMI / UVC Capture"] --> B["CVMetalTextureCache"]
+    B --> C["Color & RGB Range"]
+    C --> D["2x Frame Gen\n(Optical Flow + HUD Mask)"]
+    D --> E["MetalFX Upscaler"]
+    E --> F["CAS · De-Band · XDR · CRT"]
+    F --> G["CAMetalLayer"]
+    A --> H["PCM Ring Buffer\n(0–250ms Delay)"]
+    H --> I["EQ / Night Mode"]
+    I --> J["Headphones / Speakers"]
+```
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
-| --- | --- |
+| :--- | :--- |
 | `⌘,` | Open Settings |
 | `⌘F` / Double-Click | Toggle Borderless Fullscreen (`Esc` to exit) |
 | `⌘P` | Toggle Picture-in-Picture Mode |
-| `⌘I` | Toggle Info / FPS HUD |
+| `⌘I` | Toggle Customizable FPS & Info HUD |
 | `⌘G` | Toggle 2x Frame Generation |
 | `⌘S` | Save Lossless PNG Screenshot (`~/Pictures/CastMetal/`) |
 | `⇧⌘C` | Copy Screenshot to Clipboard |
@@ -43,13 +81,19 @@ CastMetal turns your Mac into a low-latency external display for game consoles a
 | `⇧⌘M` | Mute / Unmute Audio |
 | `⌘1` / `⌘2` / `⌘3` | Switch Per-Game Profiles |
 
-## Requirements
+## Installation
 
-- macOS 14.0+ (Apple Silicon recommended; macOS 26+ for optional `MTLFXFrameInterpolator` backend)
-- Xcode 16+ (or Xcode 26/27 for Icon Composer `.icon` assets)
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen) (optional, for regenerating `CastMetal.xcodeproj` from `project.yml`)
+1. Download **CastMetal-1.0.1-macOS.dmg** (or `.zip`) from the [Releases](https://github.com/froziiik/CastMetal/releases/latest) page.
+2. Drag `CastMetal.app` into `/Applications`.
+3. Because builds are ad-hoc signed, if macOS Gatekeeper blocks the first launch, run:
+   ```bash
+   xattr -cr /Applications/CastMetal.app
+   ```
+   or right-click `CastMetal.app` → **Open**.
 
 ## Building from Source
+
+**Requirements:** macOS 14.0+, Xcode 16+ (Xcode 26/27 for `.icon` assets), and optionally [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```bash
 git clone https://github.com/froziiik/CastMetal.git
@@ -57,7 +101,7 @@ cd CastMetal
 open CastMetal.xcodeproj
 ```
 
-Or build and run tests from the command line:
+Run the test suite from the terminal:
 
 ```bash
 xcodebuild -project CastMetal.xcodeproj -scheme CastMetal -configuration Debug -destination 'platform=macOS' test
@@ -65,5 +109,5 @@ xcodebuild -project CastMetal.xcodeproj -scheme CastMetal -configuration Debug -
 
 ## License
 
-CastMetal is licensed under the **PolyForm Noncommercial License 1.0.0** — see [LICENSE](LICENSE) for details.  
+CastMetal is licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)**.  
 You may use, modify, and share this software for personal, educational, or other noncommercial purposes. **Commercial use is not permitted.**

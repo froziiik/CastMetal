@@ -1,0 +1,540 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		220B81C85A23B7B263E24A88 /* FrameGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CAD26DEA4220318710C0740 /* FrameGenerator.swift */; };
+		32127769D5C7B01C18573BC8 /* CastMetalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26ED1F516B0A6D75BAA0182 /* CastMetalTests.swift */; };
+		697A4F0B421E0C5DBE45C7B6 /* MetalVideoRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4705D65D80C9C3DF87BF3CFE /* MetalVideoRenderer.swift */; };
+		75412C8FDC99B5C71DAF6397 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3F977C7200A70B0A52CC9A5 /* ContentView.swift */; };
+		85AC08545BBAFDE4ED0EAA10 /* DeviceBlacklistStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53E726E3DB2CDD2061901B51 /* DeviceBlacklistStore.swift */; };
+		894136FF7760891E0424F630 /* SettingsPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E8486F32CB7E18D7577733F /* SettingsPopoverView.swift */; };
+		8E62233C7A34D481B993D5AA /* CastMetal.icon in Resources */ = {isa = PBXBuildFile; fileRef = 89DCAEED2859FEC1966C5847 /* CastMetal.icon */; };
+		9B4F0A81EAB3C9524DA20ACE /* RenderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8408A4A22DDD4A6686E94D4E /* RenderSettings.swift */; };
+		A48F5C177DFCBB5BF6B927CC /* ProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3AD0861F0F2B0BD610F0CA3 /* ProfileStore.swift */; };
+		A83F72B42F7DF045A0A278CD /* MetalVideoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5E999D7418CB0D543A36B1 /* MetalVideoView.swift */; };
+		B60210D7842192879BAB7266 /* DelayedAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FF0FD5C63C2B8C0050B156C /* DelayedAudioEngine.swift */; };
+		B6702A8710BCDAFB0F102001 /* PowerAssertionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A235D7E27E981A78B9972D0D /* PowerAssertionManager.swift */; };
+		B8CEBEC3A9309116FBFE031C /* CaptureRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5E2E5E2F45BB3D3716DF4CF /* CaptureRecorder.swift */; };
+		C2FFE1F42C6FA654BF3A03C4 /* BorderlessFullscreenController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D543E7A4559324352F9E5D74 /* BorderlessFullscreenController.swift */; };
+		DB16D013C2644746C28A31BC /* TelemetryHUDView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A57F86055BE1A3DFA6C13BFB /* TelemetryHUDView.swift */; };
+		EB320298BAE2EF9CD0C497F5 /* CastMetalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFCEB5299E3FACDF32BAE86E /* CastMetalApp.swift */; };
+		EFC4B66E627280C905606287 /* CaptureManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 937FB002490CB8915F625905 /* CaptureManager.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		229F6ABABCF27D226D597217 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8FD6A4AD932272DE2AE24C12 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6320ADD01ED7368B78297BD1;
+			remoteInfo = CastMetal;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0E8486F32CB7E18D7577733F /* SettingsPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPopoverView.swift; sourceTree = "<group>"; };
+		1B67CD1102DF4140CB765707 /* CastMetal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CastMetal.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1CAD26DEA4220318710C0740 /* FrameGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameGenerator.swift; sourceTree = "<group>"; };
+		1FF0FD5C63C2B8C0050B156C /* DelayedAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DelayedAudioEngine.swift; sourceTree = "<group>"; };
+		40DC2456FFDA5BAEB15BDF84 /* CastMetalTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CastMetalTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4705D65D80C9C3DF87BF3CFE /* MetalVideoRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalVideoRenderer.swift; sourceTree = "<group>"; };
+		4E5E999D7418CB0D543A36B1 /* MetalVideoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalVideoView.swift; sourceTree = "<group>"; };
+		53E726E3DB2CDD2061901B51 /* DeviceBlacklistStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceBlacklistStore.swift; sourceTree = "<group>"; };
+		8408A4A22DDD4A6686E94D4E /* RenderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderSettings.swift; sourceTree = "<group>"; };
+		89DCAEED2859FEC1966C5847 /* CastMetal.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = CastMetal.icon; sourceTree = "<group>"; };
+		937FB002490CB8915F625905 /* CaptureManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureManager.swift; sourceTree = "<group>"; };
+		A235D7E27E981A78B9972D0D /* PowerAssertionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerAssertionManager.swift; sourceTree = "<group>"; };
+		A3F977C7200A70B0A52CC9A5 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		A57F86055BE1A3DFA6C13BFB /* TelemetryHUDView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryHUDView.swift; sourceTree = "<group>"; };
+		AFCEB5299E3FACDF32BAE86E /* CastMetalApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CastMetalApp.swift; sourceTree = "<group>"; };
+		D26ED1F516B0A6D75BAA0182 /* CastMetalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CastMetalTests.swift; sourceTree = "<group>"; };
+		D543E7A4559324352F9E5D74 /* BorderlessFullscreenController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BorderlessFullscreenController.swift; sourceTree = "<group>"; };
+		E3AD0861F0F2B0BD610F0CA3 /* ProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStore.swift; sourceTree = "<group>"; };
+		E5E2E5E2F45BB3D3716DF4CF /* CaptureRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureRecorder.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		106AD1D717AA92F42674047A /* Audio */ = {
+			isa = PBXGroup;
+			children = (
+				1FF0FD5C63C2B8C0050B156C /* DelayedAudioEngine.swift */,
+			);
+			path = Audio;
+			sourceTree = "<group>";
+		};
+		1531B058FCF21A29465D5BE3 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1B67CD1102DF4140CB765707 /* CastMetal.app */,
+				40DC2456FFDA5BAEB15BDF84 /* CastMetalTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		33C35BE86F20E463A596AFE5 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				A3F977C7200A70B0A52CC9A5 /* ContentView.swift */,
+				0E8486F32CB7E18D7577733F /* SettingsPopoverView.swift */,
+				A57F86055BE1A3DFA6C13BFB /* TelemetryHUDView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		4E60B752B0A22122166365CE /* CastMetal */ = {
+			isa = PBXGroup;
+			children = (
+				89DCAEED2859FEC1966C5847 /* CastMetal.icon */,
+				AFCEB5299E3FACDF32BAE86E /* CastMetalApp.swift */,
+				106AD1D717AA92F42674047A /* Audio */,
+				FA948049C516C9CEE1BEB0A8 /* Capture */,
+				6A67B51F808C2E1661DCEADC /* Models */,
+				5EC07B9931125B0228A3A9F9 /* Rendering */,
+				6AC34F5DE3938D1FE00BC08B /* System */,
+				33C35BE86F20E463A596AFE5 /* Views */,
+				53C1BDC2F64F9E465979845D /* Window */,
+			);
+			path = CastMetal;
+			sourceTree = "<group>";
+		};
+		53C1BDC2F64F9E465979845D /* Window */ = {
+			isa = PBXGroup;
+			children = (
+				D543E7A4559324352F9E5D74 /* BorderlessFullscreenController.swift */,
+			);
+			path = Window;
+			sourceTree = "<group>";
+		};
+		5EC07B9931125B0228A3A9F9 /* Rendering */ = {
+			isa = PBXGroup;
+			children = (
+				1CAD26DEA4220318710C0740 /* FrameGenerator.swift */,
+				4705D65D80C9C3DF87BF3CFE /* MetalVideoRenderer.swift */,
+				4E5E999D7418CB0D543A36B1 /* MetalVideoView.swift */,
+			);
+			path = Rendering;
+			sourceTree = "<group>";
+		};
+		6A67B51F808C2E1661DCEADC /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				53E726E3DB2CDD2061901B51 /* DeviceBlacklistStore.swift */,
+				E3AD0861F0F2B0BD610F0CA3 /* ProfileStore.swift */,
+				8408A4A22DDD4A6686E94D4E /* RenderSettings.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		6AC34F5DE3938D1FE00BC08B /* System */ = {
+			isa = PBXGroup;
+			children = (
+				A235D7E27E981A78B9972D0D /* PowerAssertionManager.swift */,
+			);
+			path = System;
+			sourceTree = "<group>";
+		};
+		A35669E7C10A863A98248D4A /* CastMetalTests */ = {
+			isa = PBXGroup;
+			children = (
+				D26ED1F516B0A6D75BAA0182 /* CastMetalTests.swift */,
+			);
+			path = CastMetalTests;
+			sourceTree = "<group>";
+		};
+		D5BDF3C60361834A25CF7721 = {
+			isa = PBXGroup;
+			children = (
+				4E60B752B0A22122166365CE /* CastMetal */,
+				A35669E7C10A863A98248D4A /* CastMetalTests */,
+				1531B058FCF21A29465D5BE3 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		FA948049C516C9CEE1BEB0A8 /* Capture */ = {
+			isa = PBXGroup;
+			children = (
+				937FB002490CB8915F625905 /* CaptureManager.swift */,
+				E5E2E5E2F45BB3D3716DF4CF /* CaptureRecorder.swift */,
+			);
+			path = Capture;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		3D0C64E75F89F18F4EB44C6A /* CastMetalTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 208EE056A17B55B393F3BADF /* Build configuration list for PBXNativeTarget "CastMetalTests" */;
+			buildPhases = (
+				E117E7A0D27437C30A5E2EC9 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				16219FF6E99352D06D710EBB /* PBXTargetDependency */,
+			);
+			name = CastMetalTests;
+			packageProductDependencies = (
+			);
+			productName = CastMetalTests;
+			productReference = 40DC2456FFDA5BAEB15BDF84 /* CastMetalTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		6320ADD01ED7368B78297BD1 /* CastMetal */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E388A5DE914B3DED35D8ABE /* Build configuration list for PBXNativeTarget "CastMetal" */;
+			buildPhases = (
+				0392AE08B900E86F2A25A5A9 /* Sources */,
+				FE9E8A91DFBC973F55EE5DBD /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CastMetal;
+			packageProductDependencies = (
+			);
+			productName = CastMetal;
+			productReference = 1B67CD1102DF4140CB765707 /* CastMetal.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8FD6A4AD932272DE2AE24C12 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					3D0C64E75F89F18F4EB44C6A = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					6320ADD01ED7368B78297BD1 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 1DF97BFA9BBD22FBB2630ABE /* Build configuration list for PBXProject "CastMetal" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = D5BDF3C60361834A25CF7721;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 1531B058FCF21A29465D5BE3 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6320ADD01ED7368B78297BD1 /* CastMetal */,
+				3D0C64E75F89F18F4EB44C6A /* CastMetalTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		FE9E8A91DFBC973F55EE5DBD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8E62233C7A34D481B993D5AA /* CastMetal.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0392AE08B900E86F2A25A5A9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C2FFE1F42C6FA654BF3A03C4 /* BorderlessFullscreenController.swift in Sources */,
+				EFC4B66E627280C905606287 /* CaptureManager.swift in Sources */,
+				B8CEBEC3A9309116FBFE031C /* CaptureRecorder.swift in Sources */,
+				EB320298BAE2EF9CD0C497F5 /* CastMetalApp.swift in Sources */,
+				75412C8FDC99B5C71DAF6397 /* ContentView.swift in Sources */,
+				B60210D7842192879BAB7266 /* DelayedAudioEngine.swift in Sources */,
+				85AC08545BBAFDE4ED0EAA10 /* DeviceBlacklistStore.swift in Sources */,
+				220B81C85A23B7B263E24A88 /* FrameGenerator.swift in Sources */,
+				697A4F0B421E0C5DBE45C7B6 /* MetalVideoRenderer.swift in Sources */,
+				A83F72B42F7DF045A0A278CD /* MetalVideoView.swift in Sources */,
+				B6702A8710BCDAFB0F102001 /* PowerAssertionManager.swift in Sources */,
+				A48F5C177DFCBB5BF6B927CC /* ProfileStore.swift in Sources */,
+				9B4F0A81EAB3C9524DA20ACE /* RenderSettings.swift in Sources */,
+				894136FF7760891E0424F630 /* SettingsPopoverView.swift in Sources */,
+				DB16D013C2644746C28A31BC /* TelemetryHUDView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E117E7A0D27437C30A5E2EC9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				32127769D5C7B01C18573BC8 /* CastMetalTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		16219FF6E99352D06D710EBB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6320ADD01ED7368B78297BD1 /* CastMetal */;
+			targetProxy = 229F6ABABCF27D226D597217 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		426C5841E662A7CC3C398162 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = CastMetal;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = CastMetal/CastMetal.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				INFOPLIST_FILE = CastMetal/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.castmetal.app;
+				SDKROOT = macosx;
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Debug;
+		};
+		87FC54CC98CF8138F3D2EF45 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.castmetal.tests;
+				PRODUCT_NAME = CastMetalTests;
+				SDKROOT = macosx;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/CastMetal.app/Contents/MacOS/CastMetal";
+			};
+			name = Debug;
+		};
+		9CE9506AB11D5D22601F8D45 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = CastMetal;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		B629B0F0DDA5F6E3E1043277 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = CastMetal;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_ENTITLEMENTS = CastMetal/CastMetal.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				INFOPLIST_FILE = CastMetal/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.castmetal.app;
+				SDKROOT = macosx;
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Release;
+		};
+		DC56CF6E47EB37CA97574A23 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.castmetal.tests;
+				PRODUCT_NAME = CastMetalTests;
+				SDKROOT = macosx;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/CastMetal.app/Contents/MacOS/CastMetal";
+			};
+			name = Release;
+		};
+		F239F18E51F13FF1CFE6124C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = CastMetal;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1DF97BFA9BBD22FBB2630ABE /* Build configuration list for PBXProject "CastMetal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9CE9506AB11D5D22601F8D45 /* Debug */,
+				F239F18E51F13FF1CFE6124C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		208EE056A17B55B393F3BADF /* Build configuration list for PBXNativeTarget "CastMetalTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				87FC54CC98CF8138F3D2EF45 /* Debug */,
+				DC56CF6E47EB37CA97574A23 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5E388A5DE914B3DED35D8ABE /* Build configuration list for PBXNativeTarget "CastMetal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				426C5841E662A7CC3C398162 /* Debug */,
+				B629B0F0DDA5F6E3E1043277 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 8FD6A4AD932272DE2AE24C12 /* Project object */;
+}

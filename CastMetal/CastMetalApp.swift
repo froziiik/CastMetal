@@ -1,0 +1,194 @@
+import AppKit
+import SwiftUI
+
+final class CastMetalAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let icon = NSImage(named: "CastMetal")
+            ?? Bundle.main.url(forResource: "CastMetal", withExtension: "icns").flatMap(NSImage.init(contentsOf:)) {
+            NSApp.applicationIconImage = icon
+        }
+    }
+}
+
+@main
+struct CastMetalApp: App {
+    @NSApplicationDelegateAdaptor(CastMetalAppDelegate.self) private var appDelegate
+    @State private var captureManager = CaptureManager()
+    @State private var fullscreenController = BorderlessFullscreenController()
+    @State private var hudSettings = HUDSettings.load()
+
+    var body: some Scene {
+        WindowGroup("CastMetal", id: "viewer") {
+            ContentView(
+                captureManager: captureManager,
+                fullscreenController: fullscreenController,
+                hudSettings: hudSettings
+            )
+            .preferredColorScheme(.dark)
+            .onChange(of: hudSettings) { _, newValue in
+                newValue.save()
+            }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 720)
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+
+            CommandMenu("View") {
+                Button(fullscreenController.isFullscreen
+                       ? "Exit Borderless Fullscreen"
+                       : "Enter Borderless Fullscreen") {
+                    fullscreenController.toggle()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+
+                Button(fullscreenController.isPiPMode
+                       ? "Exit Picture-in-Picture"
+                       : "Picture-in-Picture Mode") {
+                    fullscreenController.togglePiP()
+                }
+                .keyboardShortcut("p", modifiers: .command)
+
+                Divider()
+
+                Toggle("Show Info HUD", isOn: $hudSettings.isVisible)
+                    .keyboardShortcut("i", modifiers: .command)
+
+                Menu("HUD Metrics") {
+                    Toggle("FPS Counter", isOn: $hudSettings.showFPS)
+                    Toggle("Resolution & Format", isOn: $hudSettings.showResolution)
+                    Toggle("Pipeline Latency", isOn: $hudSettings.showLatency)
+                    Toggle("GPU Frame Time", isOn: $hudSettings.showGPUTime)
+                    Toggle("Frame-Time Graph", isOn: $hudSettings.showFrameTimeGraph)
+                }
+
+                Divider()
+
+                Button(captureManager.settings.frameGenEnabled
+                       ? "Disable Frame Generation"
+                       : "Enable Frame Generation (2x)") {
+                    captureManager.toggleFrameGeneration()
+                }
+                .keyboardShortcut("g", modifiers: .command)
+
+                Button(captureManager.isMuted ? "Unmute Audio" : "Mute Audio") {
+                    captureManager.isMuted.toggle()
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+            }
+
+            CommandMenu("Capture") {
+                Button("Save Lossless Screenshot (PNG)") {
+                    captureManager.captureScreenshot()
+                }
+                .keyboardShortcut("s", modifiers: .command)
+
+                Button("Save 30s Replay Clip (MP4)") {
+                    captureManager.saveReplayClip()
+                }
+                .keyboardShortcut("r", modifiers: .command)
+
+                Toggle("30s Rolling Replay Buffer", isOn: $captureManager.replayBufferEnabled)
+
+                Divider()
+
+                Button("Refresh Capture Devices") {
+                    captureManager.refreshDevices(autoSelect: captureManager.selectedVideoDeviceID == nil)
+                    captureManager.reconfigureSession()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            }
+
+            CommandMenu("Profiles") {
+                ForEach(Array(captureManager.profileStore.profiles.enumerated()), id: \.element.id) { index, profile in
+                    if index < 9 {
+                        Button(profile.name) {
+                            captureManager.applyProfile(profile.id)
+                        }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                    } else {
+                        Button(profile.name) {
+                            captureManager.applyProfile(profile.id)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Native macOS Settings window (⌘, or opened from Top Bar)
+        Settings {
+            SettingsView(
+                captureManager: captureManager,
+                hudSettings: $hudSettings
+            )
+        }
+
+        // Top Bar Menu (MenuBarExtra) — primary control hub for borderless viewer
+        MenuBarExtra("CastMetal", systemImage: captureManager.isRunning ? "tv.fill" : "tv") {
+            Text(captureManager.isRunning ? "Streaming: \(captureManager.activeFormatSummary)" : "CastMetal Idle")
+                .font(.caption)
+
+            Divider()
+
+            SettingsLink {
+                Text("Settings…")
+            }
+            .keyboardShortcut(",", modifiers: .command)
+
+            Button("Show Viewer Window") {
+                fullscreenController.bringWindowToFront()
+            }
+
+            Divider()
+
+            Toggle("Info HUD (⌘I)", isOn: $hudSettings.isVisible)
+            Toggle("FPS Counter", isOn: $hudSettings.showFPS)
+                .disabled(!hudSettings.isVisible)
+
+            Divider()
+
+            Button(fullscreenController.isFullscreen ? "Exit Borderless Fullscreen" : "Borderless Fullscreen") {
+                fullscreenController.toggle()
+            }
+
+            Button(fullscreenController.isPiPMode ? "Exit Picture-in-Picture" : "Picture-in-Picture") {
+                fullscreenController.togglePiP()
+            }
+
+            Button(captureManager.settings.frameGenEnabled ? "Frame Generation: On (2x)" : "Frame Generation: Off") {
+                captureManager.toggleFrameGeneration()
+            }
+
+            Divider()
+
+            Button("Save Screenshot (PNG)") {
+                captureManager.captureScreenshot()
+            }
+
+            Button("Save 30s Replay (MP4)") {
+                captureManager.saveReplayClip()
+            }
+
+            Divider()
+
+            Menu("Profiles") {
+                ForEach(captureManager.profileStore.profiles) { profile in
+                    Button {
+                        captureManager.applyProfile(profile.id)
+                    } label: {
+                        Text(captureManager.profileStore.activeProfileID == profile.id
+                             ? "✓ \(profile.name)"
+                             : profile.name)
+                    }
+                }
+            }
+
+            Divider()
+
+            Button("Quit CastMetal") {
+                NSApp.terminate(nil)
+            }
+            .keyboardShortcut("q", modifiers: .command)
+        }
+    }
+}

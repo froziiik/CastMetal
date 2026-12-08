@@ -1,0 +1,155 @@
+import Foundation
+import Metal
+import XCTest
+@testable import CastMetal
+
+final class CastMetalTests: XCTestCase {
+
+    func testAudioRingBufferZeroDelayAndGain() {
+        let buffer = AudioDelayRingBuffer(sampleRate: 48_000)
+        buffer.delayMs = 0
+        buffer.gain = 0.5
+
+        let frameCount = 1024
+        let inputLeft = (0..<frameCount).map { Float($0) / Float(frameCount) }
+        let inputRight = (0..<frameCount).map { -Float($0) / Float(frameCount) }
+
+        inputLeft.withUnsafeBufferPointer { lPtr in
+            inputRight.withUnsafeBufferPointer { rPtr in
+                buffer.writeStereo(left: lPtr.baseAddress!, right: rPtr.baseAddress!, frameCount: frameCount)
+            }
+        }
+
+        var outLeft = [Float](repeating: 0, count: 512)
+        var outRight = [Float](repeating: 0, count: 512)
+        outLeft.withUnsafeMutableBufferPointer { lOut in
+            outRight.withUnsafeMutableBufferPointer { rOut in
+                buffer.readStereo(intoLeft: lOut.baseAddress!, right: rOut.baseAddress!, frameCount: 512)
+            }
+        }
+
+        // Verify non-zero audio output scaled by gain (0.5)
+        XCTAssertTrue(outLeft.contains { $0 > 0.01 })
+        XCTAssertTrue(outRight.contains { $0 < -0.01 })
+        XCTAssertLessThanOrEqual(outLeft.max() ?? 1, 0.51)
+    }
+
+    func testAudioRingBufferDelayPrimesBeforeOutput() {
+        let buffer = AudioDelayRingBuffer(sampleRate: 48_000)
+        buffer.delayMs = 100 // 4800 frames required before playback primes
+
+        let smallChunk = [Float](repeating: 1.0, count: 512)
+        smallChunk.withUnsafeBufferPointer { ptr in
+            buffer.writeStereo(left: ptr.baseAddress!, right: ptr.baseAddress!, frameCount: 512)
+        }
+
+        var outLeft = [Float](repeating: -1, count: 512)
+        var outRight = [Float](repeating: -1, count: 512)
+        outLeft.withUnsafeMutableBufferPointer { lOut in
+            outRight.withUnsafeMutableBufferPointer { rOut in
+                buffer.readStereo(intoLeft: lOut.baseAddress!, right: rOut.baseAddress!, frameCount: 512)
+            }
+        }
+
+        // Should output silence while priming the 100ms delay buffer
+        XCTAssertTrue(outLeft.allSatisfy { $0 == 0 })
+        XCTAssertTrue(outRight.allSatisfy { $0 == 0 })
+
+        // Feed 5000 more frames to exceed 4800 + 512 threshold
+        let largeChunk = [Float](repeating: 0.75, count: 5000)
+        largeChunk.withUnsafeBufferPointer { ptr in
+            buffer.writeStereo(left: ptr.baseAddress!, right: ptr.baseAddress!, frameCount: 5000)
+        }
+
+        outLeft.withUnsafeMutableBufferPointer { lOut in
+            outRight.withUnsafeMutableBufferPointer { rOut in
+                buffer.readStereo(intoLeft: lOut.baseAddress!, right: rOut.baseAddress!, frameCount: 512)
+            }
+        }
+        // writeIndex = 5512, target delay = 4800 + 512 => readIndex starts at 200 (still in the 1.0 chunk)
+        // and crosses into the 0.75 chunk at offset 312 (512 - 200).
+        XCTAssertEqual(outLeft[0], 1.0, accuracy: 0.001)
+        XCTAssertEqual(outLeft[511], 0.75, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testProfileStorePersistenceAndDefaults() {
+        let suiteName = "com.castmetal.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = ProfileStore(defaults: defaults)
+        XCTAssertEqual(store.profiles.count, 3)
+        XCTAssertEqual(store.profiles[0].name, "Competitive FPS")
+        XCTAssertEqual(store.profiles[1].name, "30 FPS Story Mode")
+        XCTAssertEqual(store.profiles[2].name, "Retro CRT")
+
+        var custom = RenderSettings()
+        custom.audioDelayMs = 42
+        custom.frameGenEnabled = true
+        store.saveProfile(name: "Halo Custom", settings: custom)
+        XCTAssertEqual(store.profiles.count, 4)
+
+        // Reload from same UserDefaults suite
+        let reloaded = ProfileStore(defaults: defaults)
+        XCTAssertEqual(reloaded.profiles.count, 4)
+        XCTAssertEqual(reloaded.activeProfile?.name, "Halo Custom")
+        XCTAssertEqual(reloaded.activeProfile?.settings.audioDelayMs, 42)
+
+        // Built-in profiles cannot be deleted
+        let builtInID = reloaded.profiles[0].id
+        reloaded.deleteProfile(builtInID)
+        XCTAssertEqual(reloaded.profiles.count, 4)
+
+        // Custom profile can be deleted
+        let customID = reloaded.profiles.last!.id
+        reloaded.deleteProfile(customID)
+        XCTAssertEqual(reloaded.profiles.count, 3)
+    }
+
+    func testStaticSceneThresholdDetection() {
+        XCTAssertTrue(FrameGenerator.isStaticScene(meanMotion: 0.0005, threshold: 0.0025))
+        XCTAssertFalse(FrameGenerator.isStaticScene(meanMotion: 0.01, threshold: 0.0025))
+    }
+
+    @MainActor
+    func testDeviceBlacklistStorePersistenceAndRestore() {
+        let suiteName = "com.castmetal.tests.blacklist.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = DeviceBlacklistStore(defaults: defaults)
+        store.blacklistVideo(id: "facetime-hd", name: "FaceTime HD Camera")
+        store.blacklistAudio(id: "macbook-mic", name: "MacBook Pro Microphone")
+
+        XCTAssertTrue(store.isVideoBlacklisted("facetime-hd"))
+        XCTAssertTrue(store.isAudioBlacklisted("macbook-mic"))
+
+        let reloaded = DeviceBlacklistStore(defaults: defaults)
+        XCTAssertTrue(reloaded.isVideoBlacklisted("facetime-hd"))
+        XCTAssertTrue(reloaded.isAudioBlacklisted("macbook-mic"))
+
+        reloaded.restoreVideo(id: "facetime-hd")
+        reloaded.restoreAudio(id: "macbook-mic")
+        XCTAssertFalse(reloaded.isVideoBlacklisted("facetime-hd"))
+        XCTAssertFalse(reloaded.isAudioBlacklisted("macbook-mic"))
+    }
+
+    func testMetalShadersCompileOnSystemGPU() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+
+        let rendererLib = try device.makeLibrary(source: MetalVideoRenderer.shaderSource, options: nil)
+        XCTAssertNotNil(rendererLib.makeFunction(name: "vertexFullQuad"))
+        XCTAssertNotNil(rendererLib.makeFunction(name: "vertexAspectFit"))
+        XCTAssertNotNil(rendererLib.makeFunction(name: "fragmentIngestBGRA"))
+        XCTAssertNotNil(rendererLib.makeFunction(name: "fragmentIngestYCbCr"))
+        XCTAssertNotNil(rendererLib.makeFunction(name: "fragmentPresent"))
+
+        let fgLib = try device.makeLibrary(source: FrameGenerator.shaderSource, options: nil)
+        XCTAssertNotNil(fgLib.makeFunction(name: "computeOpticalFlow"))
+        XCTAssertNotNil(fgLib.makeFunction(name: "reduceMotionMagnitude"))
+        XCTAssertNotNil(fgLib.makeFunction(name: "synthesizeIntermediateFrame"))
+    }
+}

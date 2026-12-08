@@ -1,0 +1,126 @@
+import AppKit
+import Metal
+import QuartzCore
+import SwiftUI
+
+/// Direct `CAMetalLayer`-backed `NSView` for zero-latency frame presentation.
+final class MetalLayerHostView: NSView {
+    var onDoubleClick: (() -> Void)?
+    var onPointerActivity: (() -> Void)?
+
+    private var trackingArea: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .duringViewResize
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func makeBackingLayer() -> CALayer {
+        let metalLayer = CAMetalLayer()
+        metalLayer.pixelFormat = .bgra8Unorm
+        metalLayer.framebufferOnly = true
+        metalLayer.maximumDrawableCount = 2
+        metalLayer.displaySyncEnabled = false
+        metalLayer.presentsWithTransaction = false
+        metalLayer.backgroundColor = NSColor.black.cgColor
+        return metalLayer
+    }
+
+    var metalLayer: CAMetalLayer? {
+        layer as? CAMetalLayer
+    }
+
+    override func layout() {
+        super.layout()
+        updateDrawableSize()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateDrawableSize()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateDrawableSize()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onPointerActivity?()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        onPointerActivity?()
+        if event.clickCount == 2 {
+            onDoubleClick?()
+        }
+    }
+
+    private func updateDrawableSize() {
+        guard let metalLayer else { return }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        metalLayer.contentsScale = scale
+        let width = max(1, (bounds.width * scale).rounded())
+        let height = max(1, (bounds.height * scale).rounded())
+        let targetSize = CGSize(width: width, height: height)
+        if metalLayer.drawableSize != targetSize {
+            metalLayer.drawableSize = targetSize
+        }
+    }
+}
+
+struct MetalVideoView: NSViewRepresentable {
+    let renderer: MetalVideoRenderer?
+    var onDoubleClick: () -> Void
+    var onPointerActivity: () -> Void
+
+    func makeNSView(context: Context) -> MetalLayerHostView {
+        let view = MetalLayerHostView(frame: .zero)
+        if let metalLayer = view.metalLayer, let renderer {
+            metalLayer.device = renderer.device
+            renderer.attach(layer: metalLayer)
+        }
+        view.onDoubleClick = onDoubleClick
+        view.onPointerActivity = onPointerActivity
+        return view
+    }
+
+    func updateNSView(_ nsView: MetalLayerHostView, context: Context) {
+        nsView.onDoubleClick = onDoubleClick
+        nsView.onPointerActivity = onPointerActivity
+        if let metalLayer = nsView.metalLayer, let renderer {
+            if metalLayer.device == nil {
+                metalLayer.device = renderer.device
+            }
+            renderer.attach(layer: metalLayer)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: MetalLayerHostView, coordinator: ()) {
+        nsView.onDoubleClick = nil
+        nsView.onPointerActivity = nil
+    }
+}

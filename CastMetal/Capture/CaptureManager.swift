@@ -1,3 +1,4 @@
+import AppKit
 @preconcurrency import AVFoundation
 import CoreMedia
 import CoreVideo
@@ -25,6 +26,7 @@ enum PermissionStatus: Equatable, Sendable {
 final class CaptureManager {
     private(set) var allVideoDevices: [CaptureDeviceInfo] = []
     private(set) var allAudioDevices: [CaptureDeviceInfo] = []
+    private(set) var audioOutputDevices: [AudioOutputDevice] = []
 
     var videoDevices: [CaptureDeviceInfo] {
         allVideoDevices.filter { !blacklistStore.isVideoBlacklisted($0.id) }
@@ -36,6 +38,18 @@ final class CaptureManager {
 
     var selectedVideoDeviceID: String?
     var selectedAudioDeviceID: String?
+    var selectedAudioOutputDeviceUID: String? {
+        didSet {
+            if let uid = selectedAudioOutputDeviceUID {
+                UserDefaults.standard.set(uid, forKey: Self.audioOutputUIDKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.audioOutputUIDKey)
+            }
+            audioEngine.setOutputDevice(uid: selectedAudioOutputDeviceUID)
+        }
+    }
+
+    private static let audioOutputUIDKey = "com.castmetal.audioOutputUID.v1"
 
     private(set) var isRunning = false
     private(set) var activeFormatSummary = ""
@@ -71,6 +85,7 @@ final class CaptureManager {
         didSet {
             renderer?.updateSettings(settings)
             audioEngine.delayMs = settings.audioDelayMs
+            audioEngine.setEQPreset(settings.audioEQPreset)
         }
     }
 
@@ -107,7 +122,13 @@ final class CaptureManager {
 
         renderer?.updateSettings(initialSettings)
         audioEngine.delayMs = initialSettings.audioDelayMs
+        audioEngine.setEQPreset(initialSettings.audioEQPreset)
         audioEngine.gain = 1.0
+
+        let savedOutputUID = UserDefaults.standard.string(forKey: Self.audioOutputUIDKey)
+        self.selectedAudioOutputDeviceUID = savedOutputUID
+        audioEngine.setOutputDevice(uid: savedOutputUID)
+        self.audioOutputDevices = AudioOutputDeviceDiscovery.listOutputDevices()
 
         renderer?.onTelemetryUpdate = { [weak self] snapshot in
             Task { @MainActor [weak self] in
@@ -238,16 +259,29 @@ final class CaptureManager {
         }
     }
 
-    func saveReplayClip() {
+    func copyScreenshotToClipboard() {
+        guard let cgImage = renderer?.captureLatestCGImage() else {
+            showToast("No active frame to copy")
+            return
+        }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects([image])
+        showToast("Screenshot copied to clipboard")
+    }
+
+    func saveReplayClip(discordCompact: Bool? = nil) {
         if !replayBufferEnabled {
             replayBufferEnabled = true
             showToast("Replay Buffer enabled — press ⌘R again once buffered")
             return
         }
-        showToast("Saving 30s replay…")
+        let compact = discordCompact ?? settings.discordCompactReplay
+        showToast(compact ? "Exporting Discord (<10 MB) replay…" : "Saving 30s replay…")
         Task {
             do {
-                let url = try await recorder.saveReplayClip()
+                let url = try await recorder.saveReplayClip(discordCompact: compact)
                 showToast("Saved \(url.lastPathComponent)")
             } catch {
                 showToast(error.localizedDescription)
@@ -265,7 +299,12 @@ final class CaptureManager {
         }
     }
 
+    func refreshAudioOutputDevices() {
+        audioOutputDevices = AudioOutputDeviceDiscovery.listOutputDevices()
+    }
+
     func refreshDevices(autoSelect: Bool = false) {
+        refreshAudioOutputDevices()
         let videoDiscovery = AVCaptureDevice.DiscoverySession(
             deviceTypes: [.external, .builtInWideAngleCamera],
             mediaType: .video,

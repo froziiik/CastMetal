@@ -12,13 +12,18 @@ struct TelemetrySnapshot: Sendable {
     var outputFPS: Double = 0
     var gpuTimeMs: Double = 0
     var pipelineLatencyMs: Double = 0
-    var isStaticScenePaused: Bool = false
+    var pauseReason: FrameGenPauseReason = .none
     var isMetalFXActive: Bool = false
     var frameTimesMs: [Double] = []
+
+    var isStaticScenePaused: Bool {
+        pauseReason != .none
+    }
 }
 
 private struct AspectUniforms {
     var scale: SIMD2<Float>
+    var offset: SIMD2<Float>
 }
 
 private struct ColorGradingUniforms {
@@ -30,50 +35,50 @@ private struct ColorGradingUniforms {
     var brightnessBoost: Float
 }
 
-private struct CRTUniforms {
-    var enabled: Float
+private struct PostProcessUniforms {
+    var crtEnabled: Float
     var scanlineIntensity: Float
     var apertureGrille: Float
     var curvature: Float
+    var sharpening: Float
+    var debandingEnabled: Float
+    var xdrHighlightBoost: Float
+    var edrEnabled: Float
     var resolution: SIMD2<Float>
 }
 
 /// Multi-pass zero-latency Metal renderer:
 /// 1. Zero-copy `CVMetalTextureCache` ingest + RGB Limited/Full & color grading
-/// 2. Optional GPU optical-flow motion-compensated frame generation (2x FPS)
+/// 2. Optional GPU optical-flow motion-compensated frame generation (2x FPS + HUD/Cutscene protection)
 /// 3. Optional `MTLFXSpatialScaler` edge-aware Retina upscaling
-/// 4. Optional Retro CRT scanline/curvature post-process + aspect-fit presentation
+/// 4. Final presentation with CAS sharpening, 8-bit de-banding, perceptual XDR highlight boost,
+///    optional Retro CRT shader, and notch-aware aspect modes (`16:9 Fit`, `Fill Below Notch`, `Full Fill`).
 final class MetalVideoRenderer: @unchecked Sendable {
     let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let textureCache: CVMetalTextureCache
 
-    // Pass 1: Ingest + Color/Range Correction
     private let ingestBGRAPipeline: MTLRenderPipelineState
     private let ingestYCbCrPipeline: MTLRenderPipelineState
+    private let presentPipelineSDR: MTLRenderPipelineState
+    private let presentPipelineEDR: MTLRenderPipelineState
 
-    // Pass 4: Final Present + Optional CRT
-    private let presentPipeline: MTLRenderPipelineState
-
-    // Frame Generation Engine
     private let frameGenerator: FrameGenerator?
 
-    // Cached MetalFX Spatial Scaler & offscreen upscaled texture
     private var spatialScaler: MTLFXSpatialScaler?
     private var upscaledTexture: MTLTexture?
     private var scalerKey: (Int, Int, Int, Int, MTLPixelFormat) = (0, 0, 0, 0, .invalid)
 
-    // Latest rendered texture reference for instant lossless PNG screenshots
     private var latestSourceTexture: MTLTexture?
 
     private struct LayerBox: @unchecked Sendable {
         weak var layer: CAMetalLayer?
+        var topNotchFraction: Float = 0
     }
 
     private let layerLock = OSAllocatedUnfairLock<LayerBox>(initialState: LayerBox())
     private let settingsLock = OSAllocatedUnfairLock<RenderSettings>(initialState: RenderSettings())
 
-    // Telemetry tracking (lock-protected, updated on capture/GPU completion threads)
     private struct TelemetryState {
         var inputFrameCount: Int = 0
         var outputFrameCount: Int = 0
@@ -82,14 +87,13 @@ final class MetalVideoRenderer: @unchecked Sendable {
         var recentFrameTimesMs: [Double] = []
         var latestGPUTimeMs: Double = 0
         var latestLatencyMs: Double = 0
-        var isStaticScenePaused: Bool = false
+        var pauseReason: FrameGenPauseReason = .none
         var isMetalFXActive: Bool = false
     }
     private let telemetryLock = OSAllocatedUnfairLock<TelemetryState>(initialState: TelemetryState())
 
     var onTelemetryUpdate: (@Sendable (TelemetrySnapshot) -> Void)?
 
-    // BT.709 / BT.601 matrices
     private static let bt709VideoMatrix = simd_float3x3(
         SIMD3<Float>(1.1643835,  1.1643835, 1.1643835),
         SIMD3<Float>(0.0,       -0.2132486, 2.1124018),
@@ -123,6 +127,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
 
     struct AspectUniforms {
         float2 scale;
+        float2 offset;
     };
 
     struct ColorGradingUniforms {
@@ -134,11 +139,15 @@ final class MetalVideoRenderer: @unchecked Sendable {
         float brightnessBoost;
     };
 
-    struct CRTUniforms {
-        float enabled;
+    struct PostProcessUniforms {
+        float crtEnabled;
         float scanlineIntensity;
         float apertureGrille;
         float curvature;
+        float sharpening;
+        float debandingEnabled;
+        float xdrHighlightBoost;
+        float edrEnabled;
         float2 resolution;
     };
 
@@ -178,22 +187,18 @@ final class MetalVideoRenderer: @unchecked Sendable {
             float2(1.0, 0.0)
         };
         VertexOut out;
-        out.position = float4(positions[vertexID] * aspect.scale, 0.0, 1.0);
+        out.position = float4(positions[vertexID] * aspect.scale + aspect.offset, 0.0, 1.0);
         out.texCoord = texCoords[vertexID];
         return out;
     }
 
     inline float3 applyColorGrading(float3 rgb, constant ColorGradingUniforms &u) {
-        // RGB Limited (16-235) -> Full (0-255) expansion
         if (u.isLimitedRGB > 0.5) {
             rgb = (rgb - (16.0 / 255.0)) * (255.0 / 219.0);
         }
         rgb = saturate(rgb);
-
-        // Contrast around mid-gray
         rgb = (rgb - 0.5) * u.contrast + 0.5;
 
-        // Luminance-preserving vibrance (boosts muted colors more than already-saturated ones)
         float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
         float maxC = max(rgb.r, max(rgb.g, rgb.b));
         float minC = min(rgb.r, min(rgb.g, rgb.b));
@@ -201,7 +206,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
         float vibAmount = u.vibrance * (1.0 - sat);
         rgb = mix(float3(luma), rgb, 1.0 + vibAmount);
 
-        // SDR-to-HDR brightness boost
         rgb = max(rgb, float3(0.0)) * u.brightnessBoost;
         return saturate(rgb);
     }
@@ -230,46 +234,95 @@ final class MetalVideoRenderer: @unchecked Sendable {
         return float4(applyColorGrading(rgb, u), 1.0);
     }
 
+    // Fast hash for subtle triangular dither during 8-bit de-banding
+    inline float hash12(float2 p) {
+        float3 p3 = fract(float3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+    }
+
     fragment float4 fragmentPresent(
         VertexOut in [[stage_in]],
         texture2d<float, access::sample> sourceTexture [[texture(0)]],
-        constant CRTUniforms &crt [[buffer(0)]]
+        constant PostProcessUniforms &u [[buffer(0)]]
     ) {
         constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
         float2 uv = in.texCoord;
+        float2 texel = 1.0 / max(u.resolution, float2(1.0));
 
-        if (crt.enabled < 0.5) {
-            return sourceTexture.sample(s, uv);
-        }
-
-        // Subtle CRT barrel curvature
+        // Optional CRT barrel curvature before sampling
         float2 centered = uv * 2.0 - 1.0;
-        float2 offset = centered.yx / (4.5 - crt.curvature * 10.0);
-        centered += centered * offset * offset * crt.curvature * 6.0;
-        uv = centered * 0.5 + 0.5;
-
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-            return float4(0.0, 0.0, 0.0, 1.0);
+        if (u.crtEnabled > 0.5) {
+            float2 offset = centered.yx / (4.5 - u.curvature * 10.0);
+            centered += centered * offset * offset * u.curvature * 6.0;
+            uv = centered * 0.5 + 0.5;
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+                return float4(0.0, 0.0, 0.0, 1.0);
+            }
         }
 
-        float3 rgb = sourceTexture.sample(s, uv).rgb;
+        float3 center = sourceTexture.sample(s, uv).rgb;
+        float3 rgb = center;
 
-        // Horizontal scanlines
-        float scanPhase = sin(uv.y * crt.resolution.y * 3.14159265);
-        float scanMask = mix(1.0, 0.65 + 0.35 * scanPhase * scanPhase, crt.scanlineIntensity);
+        // 1. 8-bit Gradient De-Banding (smooths sky / night-time UVC capture banding)
+        if (u.debandingEnabled > 0.5) {
+            float2 r = texel * 6.0;
+            float3 d1 = sourceTexture.sample(s, clamp(uv + float2( r.x,  r.y), 0.0, 1.0)).rgb;
+            float3 d2 = sourceTexture.sample(s, clamp(uv + float2(-r.x,  r.y), 0.0, 1.0)).rgb;
+            float3 d3 = sourceTexture.sample(s, clamp(uv + float2( r.x, -r.y), 0.0, 1.0)).rgb;
+            float3 d4 = sourceTexture.sample(s, clamp(uv + float2(-r.x, -r.y), 0.0, 1.0)).rgb;
+            float3 avg = 0.25 * (d1 + d2 + d3 + d4);
+            float3 diff = abs(rgb - avg);
+            float maxDiff = max(diff.r, max(diff.g, diff.b));
+            // Only smooth flat/gradual regions (< 14/255), leaving sharp edges untouched
+            float blend = 1.0 - smoothstep(0.015, 0.055, maxDiff);
+            float dither = (hash12(in.position.xy) - 0.5) / 255.0;
+            rgb = mix(rgb, avg + dither, blend * 0.75);
+        }
 
-        // RGB aperture grille mask
-        float pixelX = uv.x * crt.resolution.x;
-        float3 grille = float3(
-            0.85 + 0.15 * sin(pixelX * 2.0943951),
-            0.85 + 0.15 * sin(pixelX * 2.0943951 + 2.0943951),
-            0.85 + 0.15 * sin(pixelX * 2.0943951 + 4.1887902)
-        );
-        float3 grilleMask = mix(float3(1.0), grille, crt.apertureGrille);
+        // 2. Contrast-Adaptive Sharpening (CAS / RCAS-style 5-tap with zero ringing)
+        if (u.sharpening > 0.005) {
+            float3 n = sourceTexture.sample(s, clamp(uv + float2(0.0, -texel.y), 0.0, 1.0)).rgb;
+            float3 south = sourceTexture.sample(s, clamp(uv + float2(0.0,  texel.y), 0.0, 1.0)).rgb;
+            float3 w = sourceTexture.sample(s, clamp(uv + float2(-texel.x, 0.0), 0.0, 1.0)).rgb;
+            float3 e = sourceTexture.sample(s, clamp(uv + float2( texel.x, 0.0), 0.0, 1.0)).rgb;
 
-        // Gentle edge vignette
-        float vig = saturate(1.0 - dot(centered * 0.45, centered * 0.45) * crt.curvature * 4.0);
-        rgb = rgb * scanMask * grilleMask * vig;
+            float3 minRGB = min(rgb, min(min(n, south), min(w, e)));
+            float3 maxRGB = max(rgb, max(max(n, south), max(w, e)));
+
+            // Local contrast-adaptive weight avoids over-sharpening already high-contrast edges
+            float3 contrast = maxRGB - minRGB;
+            float3 amp = saturate(min(minRGB, 1.0 - maxRGB) / max(maxRGB, float3(1e-4)));
+            amp = sqrt(amp);
+            float3 weight = -(u.sharpening * 0.22) * amp * (1.0 - contrast * 0.4);
+
+            float3 sharp = (rgb + (n + south + w + e) * weight) / (1.0 + 4.0 * weight);
+            rgb = clamp(sharp, minRGB, maxRGB);
+        }
+
+        // 3. Optional Retro CRT scanlines & aperture grille
+        if (u.crtEnabled > 0.5) {
+            float scanPhase = sin(uv.y * u.resolution.y * 3.14159265);
+            float scanMask = mix(1.0, 0.65 + 0.35 * scanPhase * scanPhase, u.scanlineIntensity);
+
+            float pixelX = uv.x * u.resolution.x;
+            float3 grille = float3(
+                0.85 + 0.15 * sin(pixelX * 2.0943951),
+                0.85 + 0.15 * sin(pixelX * 2.0943951 + 2.0943951),
+                0.85 + 0.15 * sin(pixelX * 2.0943951 + 4.1887902)
+            );
+            float3 grilleMask = mix(float3(1.0), grille, u.apertureGrille);
+            float vig = saturate(1.0 - dot(centered * 0.45, centered * 0.45) * u.curvature * 4.0);
+            rgb = rgb * scanMask * grilleMask * vig;
+        }
+
+        // 4. Perceptual SDR -> XDR Highlight Boost (Inverse Tone Mapping into EDR headroom > 1.0)
+        if (u.edrEnabled > 0.5 && u.xdrHighlightBoost > 0.005) {
+            float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+            float highlight = smoothstep(0.60, 1.0, luma);
+            rgb = max(rgb, float3(0.0)) * (1.0 + highlight * highlight * u.xdrHighlightBoost);
+            return float4(rgb, 1.0);
+        }
 
         return float4(saturate(rgb), 1.0);
     }
@@ -306,15 +359,21 @@ final class MetalVideoRenderer: @unchecked Sendable {
         ycbcrDesc.fragmentFunction = ingestYCbCrFn
         ycbcrDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
 
-        let presentDesc = MTLRenderPipelineDescriptor()
-        presentDesc.vertexFunction = aspectVert
-        presentDesc.fragmentFunction = presentFn
-        presentDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        let presentSDRDesc = MTLRenderPipelineDescriptor()
+        presentSDRDesc.vertexFunction = aspectVert
+        presentSDRDesc.fragmentFunction = presentFn
+        presentSDRDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
+
+        let presentEDRDesc = MTLRenderPipelineDescriptor()
+        presentEDRDesc.vertexFunction = aspectVert
+        presentEDRDesc.fragmentFunction = presentFn
+        presentEDRDesc.colorAttachments[0].pixelFormat = .rgba16Float
 
         do {
             self.ingestBGRAPipeline = try device.makeRenderPipelineState(descriptor: bgraDesc)
             self.ingestYCbCrPipeline = try device.makeRenderPipelineState(descriptor: ycbcrDesc)
-            self.presentPipeline = try device.makeRenderPipelineState(descriptor: presentDesc)
+            self.presentPipelineSDR = try device.makeRenderPipelineState(descriptor: presentSDRDesc)
+            self.presentPipelineEDR = try device.makeRenderPipelineState(descriptor: presentEDRDesc)
         } catch {
             return nil
         }
@@ -326,8 +385,18 @@ final class MetalVideoRenderer: @unchecked Sendable {
     }
 
     func attach(layer: CAMetalLayer?) {
-        let box = LayerBox(layer: layer)
-        layerLock.withLock { $0 = box }
+        let newBox = LayerBox(layer: layer)
+        layerLock.withLock { box in
+            box.layer = newBox.layer
+        }
+        let settings = settingsLock.withLock { $0 }
+        applyLayerDisplaySettings(box: newBox, settings: settings)
+    }
+
+    func setTopNotchFraction(_ fraction: Float) {
+        layerLock.withLock { box in
+            box.topNotchFraction = max(0, min(0.25, fraction))
+        }
     }
 
     func updateSettings(_ newSettings: RenderSettings) {
@@ -340,18 +409,31 @@ final class MetalVideoRenderer: @unchecked Sendable {
            previous.frameGenBackend != newSettings.frameGenBackend {
             frameGenerator?.resetHistory()
         }
-        if let metalLayer = layerLock.withLock({ $0 }).layer {
-            DispatchQueue.main.async {
-                metalLayer.wantsExtendedDynamicRangeContent = newSettings.edrEnabled
-                // Enable display sync only when frame pacing lock or frame gen is active
-                metalLayer.displaySyncEnabled = newSettings.frameGenEnabled || newSettings.targetRefreshRate != .auto
+        let box = layerLock.withLock { $0 }
+        applyLayerDisplaySettings(box: box, settings: newSettings)
+    }
+
+    private func applyLayerDisplaySettings(box: LayerBox, settings: RenderSettings) {
+        DispatchQueue.main.async {
+            guard let layer = box.layer else { return }
+            let wantsEDR = settings.edrEnabled
+            layer.wantsExtendedDynamicRangeContent = wantsEDR
+            let desiredFormat: MTLPixelFormat = wantsEDR ? .rgba16Float : .bgra8Unorm
+            if layer.pixelFormat != desiredFormat {
+                layer.pixelFormat = desiredFormat
             }
+            if wantsEDR {
+                layer.colorspace = CGColorSpace(name: CGColorSpace.extendedSRGB)
+            } else {
+                layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+            }
+            layer.displaySyncEnabled = settings.frameGenEnabled || settings.targetRefreshRate != .auto
         }
     }
 
-    /// Renders a `CVPixelBuffer` through the full Metal pipeline directly from the capture queue.
     func render(pixelBuffer: CVPixelBuffer) {
-        guard let metalLayer = layerLock.withLock({ $0 }).layer else { return }
+        let layerState = layerLock.withLock { $0 }
+        guard let metalLayer = layerState.layer else { return }
 
         let drawableSize = metalLayer.drawableSize
         guard drawableSize.width >= 1, drawableSize.height >= 1 else { return }
@@ -374,7 +456,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
 
             guard let ingestCmd = commandQueue.makeCommandBuffer() else { return }
 
-            // PASS 1: Zero-copy ingest + RGB Limited/Full & color grading
             guard encodeIngestPass(
                 commandBuffer: ingestCmd,
                 pixelBuffer: pixelBuffer,
@@ -386,20 +467,17 @@ final class MetalVideoRenderer: @unchecked Sendable {
 
             latestSourceTexture = currentTarget
 
-            // PASS 2: Optional motion-compensated Frame Generation (2x FPS)
             var synthesizedTex: MTLTexture?
-            var isStaticPaused = false
+            var pauseReason: FrameGenPauseReason = .none
             if settings.frameGenEnabled, let frameGenerator {
                 let result = frameGenerator.encodeSynthesis(commandBuffer: ingestCmd, settings: settings)
                 synthesizedTex = result.texture
-                isStaticPaused = result.isStaticPaused
+                pauseReason = result.pauseReason
             }
 
             let drawableWidth = Int(drawableSize.width)
             let drawableHeight = Int(drawableSize.height)
 
-            // If we have an interpolated intermediate frame (t - 0.5), present it first,
-            // then present the real frame (t) paced at half the capture interval.
             if let synthesizedTex {
                 let (presentTexA, usedFXA) = encodeOptionalSpatialUpscale(
                     commandBuffer: ingestCmd,
@@ -411,6 +489,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                 encodePresentPass(
                     commandBuffer: ingestCmd,
                     metalLayer: metalLayer,
+                    topNotchFraction: layerState.topNotchFraction,
                     source: presentTexA,
                     settings: settings,
                     minimumDuration: nil
@@ -418,7 +497,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
                 attachGPUCompletionTiming(commandBuffer: ingestCmd, frameStart: frameStart)
                 ingestCmd.commit()
 
-                // Present real frame (t) in a second command buffer with paced duration
                 if let realCmd = commandQueue.makeCommandBuffer() {
                     let (presentTexB, _) = encodeOptionalSpatialUpscale(
                         commandBuffer: realCmd,
@@ -431,6 +509,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                     encodePresentPass(
                         commandBuffer: realCmd,
                         metalLayer: metalLayer,
+                        topNotchFraction: layerState.topNotchFraction,
                         source: presentTexB,
                         settings: settings,
                         minimumDuration: minDuration
@@ -440,11 +519,10 @@ final class MetalVideoRenderer: @unchecked Sendable {
                 recordTelemetry(
                     frameStart: frameStart,
                     outputFramesProduced: 2,
-                    isStaticPaused: false,
+                    pauseReason: .none,
                     isMetalFXActive: usedFXA
                 )
             } else {
-                // Single-frame low-latency path (or static-scene paused)
                 let (presentTex, usedFX) = encodeOptionalSpatialUpscale(
                     commandBuffer: ingestCmd,
                     source: currentTarget,
@@ -455,6 +533,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                 encodePresentPass(
                     commandBuffer: ingestCmd,
                     metalLayer: metalLayer,
+                    topNotchFraction: layerState.topNotchFraction,
                     source: presentTex,
                     settings: settings,
                     minimumDuration: settings.targetRefreshRate.frameIntervalSeconds
@@ -465,14 +544,13 @@ final class MetalVideoRenderer: @unchecked Sendable {
                 recordTelemetry(
                     frameStart: frameStart,
                     outputFramesProduced: 1,
-                    isStaticPaused: isStaticPaused,
+                    pauseReason: pauseReason,
                     isMetalFXActive: usedFX
                 )
             }
         }
     }
 
-    /// Captures the latest color-corrected GPU frame as a lossless `CGImage` for PNG export.
     func captureLatestCGImage() -> CGImage? {
         guard let sourceTex = latestSourceTexture else { return nil }
         let width = sourceTex.width
@@ -654,7 +732,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
             return (source, false)
         }
 
-        // Compute aspect-fit output dimensions capped at drawable size
         let videoAspect = Double(source.width) / Double(source.height)
         let drawableAspect = Double(targetWidth) / Double(targetHeight)
         let fitW: Int
@@ -667,7 +744,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
             fitW = max(1, Int((Double(targetHeight) * videoAspect).rounded()))
         }
 
-        // Only engage MetalFX when genuinely upscaling beyond source resolution
         guard fitW > source.width || fitH > source.height else {
             return (source, false)
         }
@@ -713,24 +789,32 @@ final class MetalVideoRenderer: @unchecked Sendable {
     private func encodePresentPass(
         commandBuffer: MTLCommandBuffer,
         metalLayer: CAMetalLayer,
+        topNotchFraction: Float,
         source: MTLTexture,
         settings: RenderSettings,
         minimumDuration: CFTimeInterval?
     ) {
         guard let drawable = metalLayer.nextDrawable() else { return }
 
-        let aspectScale = Self.aspectFitScale(
+        var aspectUniforms = Self.aspectTransform(
+            mode: settings.aspectMode,
             videoWidth: Float(source.width),
             videoHeight: Float(source.height),
             drawableWidth: Float(drawable.texture.width),
-            drawableHeight: Float(drawable.texture.height)
+            drawableHeight: Float(drawable.texture.height),
+            topNotchFraction: topNotchFraction
         )
-        var aspectUniforms = AspectUniforms(scale: aspectScale)
-        var crtUniforms = CRTUniforms(
-            enabled: settings.crtEnabled ? 1.0 : 0.0,
+
+        let isEDRDrawable = (drawable.texture.pixelFormat == .rgba16Float)
+        var postUniforms = PostProcessUniforms(
+            crtEnabled: settings.crtEnabled ? 1.0 : 0.0,
             scanlineIntensity: settings.scanlineIntensity,
             apertureGrille: settings.apertureGrille,
             curvature: settings.screenCurvature,
+            sharpening: settings.sharpening,
+            debandingEnabled: settings.debandingEnabled ? 1.0 : 0.0,
+            xdrHighlightBoost: settings.xdrHighlightBoost,
+            edrEnabled: (settings.edrEnabled && isEDRDrawable) ? 1.0 : 0.0,
             resolution: SIMD2<Float>(Float(source.width), Float(source.height))
         )
 
@@ -741,10 +825,10 @@ final class MetalVideoRenderer: @unchecked Sendable {
         renderPass.colorAttachments[0].storeAction = .store
 
         if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) {
-            encoder.setRenderPipelineState(presentPipeline)
+            encoder.setRenderPipelineState(isEDRDrawable ? presentPipelineEDR : presentPipelineSDR)
             encoder.setVertexBytes(&aspectUniforms, length: MemoryLayout<AspectUniforms>.stride, index: 0)
             encoder.setFragmentTexture(source, index: 0)
-            encoder.setFragmentBytes(&crtUniforms, length: MemoryLayout<CRTUniforms>.stride, index: 0)
+            encoder.setFragmentBytes(&postUniforms, length: MemoryLayout<PostProcessUniforms>.stride, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             encoder.endEncoding()
         }
@@ -773,7 +857,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
     private func recordTelemetry(
         frameStart: CFAbsoluteTime,
         outputFramesProduced: Int,
-        isStaticPaused: Bool,
+        pauseReason: FrameGenPauseReason,
         isMetalFXActive: Bool
     ) {
         let snapshot: TelemetrySnapshot? = telemetryLock.withLock { state in
@@ -788,7 +872,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
 
             state.inputFrameCount += 1
             state.outputFrameCount += outputFramesProduced
-            state.isStaticScenePaused = isStaticPaused
+            state.pauseReason = pauseReason
             state.isMetalFXActive = isMetalFXActive
 
             let elapsed = frameStart - state.lastReportTime
@@ -805,7 +889,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                 outputFPS: outputFPS,
                 gpuTimeMs: state.latestGPUTimeMs,
                 pipelineLatencyMs: state.latestLatencyMs,
-                isStaticScenePaused: state.isStaticScenePaused,
+                pauseReason: state.pauseReason,
                 isMetalFXActive: state.isMetalFXActive,
                 frameTimesMs: state.recentFrameTimesMs
             )
@@ -849,18 +933,47 @@ final class MetalVideoRenderer: @unchecked Sendable {
         return CVMetalTextureGetTexture(cvTexture)
     }
 
-    private static func aspectFitScale(
+    private static func aspectTransform(
+        mode: AspectMode,
         videoWidth: Float,
         videoHeight: Float,
         drawableWidth: Float,
-        drawableHeight: Float
-    ) -> SIMD2<Float> {
-        let videoAspect = videoWidth / videoHeight
-        let drawableAspect = drawableWidth / drawableHeight
-        if videoAspect > drawableAspect {
-            return SIMD2<Float>(1.0, drawableAspect / videoAspect)
-        } else {
-            return SIMD2<Float>(videoAspect / drawableAspect, 1.0)
+        drawableHeight: Float,
+        topNotchFraction: Float
+    ) -> AspectUniforms {
+        let videoAspect = videoWidth / max(1, videoHeight)
+        let drawableAspect = drawableWidth / max(1, drawableHeight)
+
+        switch mode {
+        case .fit:
+            if videoAspect > drawableAspect {
+                return AspectUniforms(scale: SIMD2<Float>(1.0, drawableAspect / videoAspect), offset: .zero)
+            } else {
+                return AspectUniforms(scale: SIMD2<Float>(videoAspect / drawableAspect, 1.0), offset: .zero)
+            }
+
+        case .fullFill:
+            if videoAspect > drawableAspect {
+                return AspectUniforms(scale: SIMD2<Float>(videoAspect / drawableAspect, 1.0), offset: .zero)
+            } else {
+                return AspectUniforms(scale: SIMD2<Float>(1.0, drawableAspect / videoAspect), offset: .zero)
+            }
+
+        case .fillBelowNotch:
+            let usableHeightFraction = max(0.5, 1.0 - topNotchFraction)
+            let usableAspect = drawableWidth / max(1, drawableHeight * usableHeightFraction)
+            let yOffset = -topNotchFraction // Shift quad downward in NDC (-1..1) so top edge sits below notch
+            if videoAspect > usableAspect {
+                return AspectUniforms(
+                    scale: SIMD2<Float>(videoAspect / usableAspect, usableHeightFraction),
+                    offset: SIMD2<Float>(0, yOffset)
+                )
+            } else {
+                return AspectUniforms(
+                    scale: SIMD2<Float>(1.0, (usableAspect / videoAspect) * usableHeightFraction),
+                    offset: SIMD2<Float>(0, yOffset)
+                )
+            }
         }
     }
 }

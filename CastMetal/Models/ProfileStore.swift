@@ -113,12 +113,21 @@ final class ProfileStore {
 
         var story30 = RenderSettings()
         story30.rgbRange = .full
-        story30.vibrance = 0.12
+        story30.vibrance = 0.14
         story30.contrast = 1.04
+        story30.edrEnabled = true
+        story30.xdrHighlightBoost = 0.65
+        story30.sharpening = 0.35
+        story30.debandingEnabled = true
         story30.metalFXUpscalingEnabled = true
         story30.frameGenEnabled = true
+        story30.hudProtectionEnabled = true
+        story30.protectBottomLeftHUD = true
+        story30.protectTopRightHUD = true
+        story30.cutsceneAutoPauseEnabled = true
         story30.targetRefreshRate = .hz60
         story30.audioDelayMs = 16
+        story30.audioEQPreset = .cinemaBass
 
         var retroCRT = RenderSettings()
         retroCRT.rgbRange = .limited

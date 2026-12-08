@@ -1,18 +1,8 @@
 import AppKit
 import SwiftUI
 
-final class CastMetalAppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        if let icon = NSImage(named: "CastMetal")
-            ?? Bundle.main.url(forResource: "CastMetal", withExtension: "icns").flatMap(NSImage.init(contentsOf:)) {
-            NSApp.applicationIconImage = icon
-        }
-    }
-}
-
 @main
 struct CastMetalApp: App {
-    @NSApplicationDelegateAdaptor(CastMetalAppDelegate.self) private var appDelegate
     @State private var captureManager = CaptureManager()
     @State private var fullscreenController = BorderlessFullscreenController()
     @State private var hudSettings = HUDSettings.load()
@@ -83,10 +73,21 @@ struct CastMetalApp: App {
                 }
                 .keyboardShortcut("s", modifiers: .command)
 
+                Button("Copy Screenshot to Clipboard") {
+                    captureManager.copyScreenshotToClipboard()
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+
+                Divider()
+
                 Button("Save 30s Replay Clip (MP4)") {
                     captureManager.saveReplayClip()
                 }
                 .keyboardShortcut("r", modifiers: .command)
+
+                Button("Export Discord Clip (< 10 MB)") {
+                    captureManager.saveReplayClip(discordCompact: true)
+                }
 
                 Toggle("30s Rolling Replay Buffer", isOn: $captureManager.replayBufferEnabled)
 
@@ -165,8 +166,16 @@ struct CastMetalApp: App {
                 captureManager.captureScreenshot()
             }
 
+            Button("Copy Screenshot to Clipboard") {
+                captureManager.copyScreenshotToClipboard()
+            }
+
             Button("Save 30s Replay (MP4)") {
                 captureManager.saveReplayClip()
+            }
+
+            Button("Export Discord Clip (< 10 MB)") {
+                captureManager.saveReplayClip(discordCompact: true)
             }
 
             Divider()

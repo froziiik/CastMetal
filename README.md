@@ -38,6 +38,7 @@ CastMetal turns your Mac into a low-latency external display for game consoles a
 | `⌘I` | Toggle Info / FPS HUD |
 | `⌘G` | Toggle 2x Frame Generation |
 | `⌘S` | Save Lossless PNG Screenshot (`~/Pictures/CastMetal/`) |
+| `⇧⌘C` | Copy Screenshot to Clipboard |
 | `⌘R` | Save 30s Replay Clip (`~/Movies/CastMetal/`) |
 | `⇧⌘M` | Mute / Unmute Audio |
 | `⌘1` / `⌘2` / `⌘3` | Switch Per-Game Profiles |

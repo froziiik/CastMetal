@@ -7,6 +7,7 @@ import SwiftUI
 final class MetalLayerHostView: NSView {
     var onDoubleClick: (() -> Void)?
     var onPointerActivity: (() -> Void)?
+    var onNotchFractionChange: ((Float) -> Void)?
 
     private var trackingArea: NSTrackingArea?
 
@@ -89,6 +90,13 @@ final class MetalLayerHostView: NSView {
         if metalLayer.drawableSize != targetSize {
             metalLayer.drawableSize = targetSize
         }
+        if let screen = window?.screen ?? NSScreen.main, bounds.height > 1 {
+            let notchHeight = screen.safeAreaInsets.top
+            let fraction = Float(notchHeight / bounds.height)
+            onNotchFractionChange?(fraction)
+        } else {
+            onNotchFractionChange?(0)
+        }
     }
 }
 
@@ -105,12 +113,18 @@ struct MetalVideoView: NSViewRepresentable {
         }
         view.onDoubleClick = onDoubleClick
         view.onPointerActivity = onPointerActivity
+        view.onNotchFractionChange = { [weak renderer] fraction in
+            renderer?.setTopNotchFraction(fraction)
+        }
         return view
     }
 
     func updateNSView(_ nsView: MetalLayerHostView, context: Context) {
         nsView.onDoubleClick = onDoubleClick
         nsView.onPointerActivity = onPointerActivity
+        nsView.onNotchFractionChange = { [weak renderer] fraction in
+            renderer?.setTopNotchFraction(fraction)
+        }
         if let metalLayer = nsView.metalLayer, let renderer {
             if metalLayer.device == nil {
                 metalLayer.device = renderer.device

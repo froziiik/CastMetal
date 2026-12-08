@@ -24,10 +24,14 @@ struct TelemetryHUDView: View {
                         badge("MetalFX", tint: .blue)
                     }
                     if frameGenEnabled {
-                        badge(
-                            telemetry.isStaticScenePaused ? "FG PAUSED" : "FG 2x",
-                            tint: telemetry.isStaticScenePaused ? .orange : .green
-                        )
+                        switch telemetry.pauseReason {
+                        case .none:
+                            badge("FG 2x", tint: .green)
+                        case .staticScene:
+                            badge("FG PAUSED", tint: .orange)
+                        case .cutscene:
+                            badge("CUTSCENE", tint: .purple)
+                        }
                     }
                 }
             }

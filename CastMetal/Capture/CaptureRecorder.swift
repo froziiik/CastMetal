@@ -99,7 +99,8 @@ final class CaptureRecorder: @unchecked Sendable {
     }
 
     /// Exports the last ~30 seconds of buffered segments into `~/Movies/CastMetal/*.mp4`.
-    func saveReplayClip() async throws -> URL {
+    /// When `discordCompact` is true, re-encodes with a 9.5 MB file-size cap for Discord (< 10 MB).
+    func saveReplayClip(discordCompact: Bool = false) async throws -> URL {
         let segmentURLs: [URL] = await withCheckedContinuation { continuation in
             writerQueue.async { [weak self] in
                 guard let self else {
@@ -147,11 +148,17 @@ final class CaptureRecorder: @unchecked Sendable {
         let outputDir = moviesDir.appendingPathComponent("CastMetal", isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
-        let outputURL = outputDir.appendingPathComponent("CastMetal_Replay_\(Self.timestampString()).mp4")
-        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+        let prefix = discordCompact ? "CastMetal_Discord_" : "CastMetal_Replay_"
+        let outputURL = outputDir.appendingPathComponent("\(prefix)\(Self.timestampString()).mp4")
+        let preset = discordCompact ? AVAssetExportPreset1280x720 : AVAssetExportPresetPassthrough
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: preset) else {
             throw NSError(domain: "CastMetal.Replay", code: 3, userInfo: [
                 NSLocalizedDescriptionKey: "Unable to create MP4 export session."
             ])
+        }
+        if discordCompact {
+            exporter.fileLengthLimit = 9_500_000 // Stay cleanly under Discord's 10 MB limit
+            exporter.shouldOptimizeForNetworkUse = true
         }
         try await exporter.export(to: outputURL, as: .mp4)
         return outputURL

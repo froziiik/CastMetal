@@ -1,7 +1,124 @@
 @preconcurrency import AVFoundation
+import CoreAudio
 import CoreMedia
 import Foundation
 import os
+
+struct AudioOutputDevice: Identifiable, Hashable, Sendable {
+    let uid: String
+    let name: String
+    let deviceID: AudioDeviceID
+
+    var id: String { uid }
+}
+
+enum AudioOutputDeviceDiscovery {
+    static func listOutputDevices() -> [AudioOutputDevice] {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            &dataSize
+        ) == noErr, dataSize > 0 else {
+            return []
+        }
+
+        let count = Int(dataSize) / MemoryLayout<AudioDeviceID>.stride
+        var deviceIDs = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            &dataSize,
+            &deviceIDs
+        ) == noErr else {
+            return []
+        }
+
+        var results: [AudioOutputDevice] = []
+        for id in deviceIDs where hasOutputStreams(deviceID: id) {
+            if let uid = stringProperty(deviceID: id, selector: kAudioDevicePropertyDeviceUID),
+               let name = stringProperty(deviceID: id, selector: kAudioObjectPropertyName) {
+                results.append(AudioOutputDevice(uid: uid, name: name, deviceID: id))
+            }
+        }
+        return results.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    static func defaultOutputDeviceID() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var deviceID: AudioDeviceID = 0
+        var size = UInt32(MemoryLayout<AudioDeviceID>.stride)
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            &size,
+            &deviceID
+        )
+        return (status == noErr && deviceID != kAudioObjectUnknown) ? deviceID : nil
+    }
+
+    static func deviceID(forUID uid: String) -> AudioDeviceID? {
+        listOutputDevices().first { $0.uid == uid }?.deviceID
+    }
+
+    private static func hasOutputStreams(deviceID: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &dataSize) == noErr,
+              dataSize > 0 else {
+            return false
+        }
+
+        let raw = UnsafeMutableRawPointer.allocate(
+            byteCount: Int(dataSize),
+            alignment: MemoryLayout<AudioBufferList>.alignment
+        )
+        defer { raw.deallocate() }
+        let ablPtr = raw.assumingMemoryBound(to: AudioBufferList.self)
+
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &dataSize, ablPtr) == noErr else {
+            return false
+        }
+
+        let buffers = UnsafeMutableAudioBufferListPointer(ablPtr)
+        return buffers.reduce(0) { $0 + Int($1.mNumberChannels) } > 0
+    }
+
+    private static func stringProperty(deviceID: AudioDeviceID, selector: AudioObjectPropertySelector) -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var cfStr: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.stride)
+        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &cfStr)
+        guard status == noErr, let str = cfStr?.takeRetainedValue() else {
+            return nil
+        }
+        return str as String
+    }
+}
 
 /// Thread-safe stereo Float32 ring buffer with configurable millisecond delay
 /// for keeping capture audio synchronized with interpolated video frames.
@@ -172,15 +289,48 @@ final class AudioDelayRingBuffer: @unchecked Sendable {
 }
 
 /// Routes `AVCaptureAudioDataOutput` PCM buffers through `AudioDelayRingBuffer`
-/// and `AVAudioEngine` to the Mac's default speakers with 0–250ms sync offset.
+/// and `AVAudioEngine` to the selected output device (headphones, speakers, DAC, or System Default)
+/// with 0–250ms sync offset and automatic hot-plug recovery.
 final class DelayedAudioEngine: @unchecked Sendable {
     let ringBuffer: AudioDelayRingBuffer
     private let engine = AVAudioEngine()
+    private let eqNode = AVAudioUnitEQ(numberOfBands: 3)
+    private let dynamicsNode = AVAudioUnitEffect(
+        audioComponentDescription: AudioComponentDescription(
+            componentType: kAudioUnitType_Effect,
+            componentSubType: kAudioUnitSubType_DynamicsProcessor,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0
+        )
+    )
     private var sourceNode: AVAudioSourceNode?
-    private let engineLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private var configChangeObserver: NSObjectProtocol?
+
+    private struct EngineState {
+        var isRunning: Bool = false
+        var outputDeviceUID: String?
+        var eqPreset: AudioEQPreset = .flat
+    }
+    private let engineLock = OSAllocatedUnfairLock<EngineState>(initialState: EngineState())
 
     init(sampleRate: Double = 48_000) {
         self.ringBuffer = AudioDelayRingBuffer(sampleRate: sampleRate)
+        configureEQBands()
+        applyEQPresetInternal(.flat)
+        self.configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleConfigurationChange()
+        }
+    }
+
+    deinit {
+        if let configChangeObserver {
+            NotificationCenter.default.removeObserver(configChangeObserver)
+        }
     }
 
     var delayMs: Double {
@@ -193,54 +343,184 @@ final class DelayedAudioEngine: @unchecked Sendable {
         set { ringBuffer.gain = newValue }
     }
 
+    func setOutputDevice(uid: String?) {
+        let shouldRestart = engineLock.withLock { state -> Bool in
+            guard state.outputDeviceUID != uid else { return false }
+            state.outputDeviceUID = uid
+            return state.isRunning
+        }
+        if shouldRestart {
+            restartEngine()
+        }
+    }
+
+    func setEQPreset(_ preset: AudioEQPreset) {
+        engineLock.withLock { state in
+            state.eqPreset = preset
+            applyEQPresetInternal(preset)
+        }
+    }
+
     func start() {
-        engineLock.withLock { isRunning in
-            guard !isRunning else { return }
-            ringBuffer.reset()
-
-            let format = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: ringBuffer.sampleRate,
-                channels: 2,
-                interleaved: false
-            )!
-
-            let buffer = self.ringBuffer
-            let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
-                let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
-                guard abl.count >= 2,
-                      let leftPtr = abl[0].mData?.assumingMemoryBound(to: Float.self),
-                      let rightPtr = abl[1].mData?.assumingMemoryBound(to: Float.self) else {
-                    return noErr
-                }
-                buffer.readStereo(intoLeft: leftPtr, right: rightPtr, frameCount: Int(frameCount))
-                return noErr
-            }
-
-            engine.attach(node)
-            engine.connect(node, to: engine.mainMixerNode, format: format)
-            self.sourceNode = node
-
-            do {
-                try engine.start()
-                isRunning = true
-            } catch {
-                engine.detach(node)
-                self.sourceNode = nil
+        engineLock.withLock { state in
+            guard !state.isRunning else { return }
+            if startInternalLocked(outputDeviceUID: state.outputDeviceUID) {
+                state.isRunning = true
             }
         }
     }
 
     func stop() {
-        engineLock.withLock { isRunning in
-            guard isRunning else { return }
-            engine.stop()
-            if let sourceNode {
-                engine.detach(sourceNode)
-                self.sourceNode = nil
+        engineLock.withLock { state in
+            guard state.isRunning else { return }
+            stopInternalLocked()
+            state.isRunning = false
+        }
+    }
+
+    private func handleConfigurationChange() {
+        let shouldRestart = engineLock.withLock { $0.isRunning }
+        if shouldRestart {
+            restartEngine()
+        }
+    }
+
+    private func restartEngine() {
+        engineLock.withLock { state in
+            guard state.isRunning else { return }
+            stopInternalLocked()
+            state.isRunning = startInternalLocked(outputDeviceUID: state.outputDeviceUID)
+        }
+    }
+
+    private func startInternalLocked(outputDeviceUID: String?) -> Bool {
+        ringBuffer.reset()
+
+        // Route AVAudioEngine's output unit to the chosen output device (or System Default)
+        let targetDeviceID: AudioDeviceID?
+        if let uid = outputDeviceUID, let resolved = AudioOutputDeviceDiscovery.deviceID(forUID: uid) {
+            targetDeviceID = resolved
+        } else {
+            targetDeviceID = AudioOutputDeviceDiscovery.defaultOutputDeviceID()
+        }
+
+        if let audioUnit = engine.outputNode.audioUnit, var deviceID = targetDeviceID {
+            AudioUnitSetProperty(
+                audioUnit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &deviceID,
+                UInt32(MemoryLayout<AudioDeviceID>.stride)
+            )
+        }
+
+        let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: ringBuffer.sampleRate,
+            channels: 2,
+            interleaved: false
+        )!
+
+        let buffer = self.ringBuffer
+        let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
+            let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            guard abl.count >= 2,
+                  let leftPtr = abl[0].mData?.assumingMemoryBound(to: Float.self),
+                  let rightPtr = abl[1].mData?.assumingMemoryBound(to: Float.self) else {
+                return noErr
             }
-            ringBuffer.reset()
-            isRunning = false
+            buffer.readStereo(intoLeft: leftPtr, right: rightPtr, frameCount: Int(frameCount))
+            return noErr
+        }
+
+        engine.attach(node)
+        engine.attach(eqNode)
+        engine.attach(dynamicsNode)
+        engine.connect(node, to: eqNode, format: format)
+        engine.connect(eqNode, to: dynamicsNode, format: format)
+        engine.connect(dynamicsNode, to: engine.mainMixerNode, format: format)
+        self.sourceNode = node
+
+        do {
+            try engine.start()
+            return true
+        } catch {
+            engine.detach(node)
+            engine.detach(eqNode)
+            engine.detach(dynamicsNode)
+            self.sourceNode = nil
+            return false
+        }
+    }
+
+    private func stopInternalLocked() {
+        engine.stop()
+        if let sourceNode {
+            engine.detach(sourceNode)
+            engine.detach(eqNode)
+            engine.detach(dynamicsNode)
+            self.sourceNode = nil
+        }
+        ringBuffer.reset()
+    }
+
+    private func configureEQBands() {
+        let low = eqNode.bands[0]
+        low.filterType = .lowShelf
+        low.frequency = 80
+        low.bandwidth = 1.0
+        low.bypass = false
+
+        let mid = eqNode.bands[1]
+        mid.filterType = .parametric
+        mid.frequency = 2_400
+        mid.bandwidth = 1.2
+        mid.bypass = false
+
+        let high = eqNode.bands[2]
+        high.filterType = .highShelf
+        high.frequency = 9_500
+        high.bandwidth = 1.0
+        high.bypass = false
+    }
+
+    private func applyEQPresetInternal(_ preset: AudioEQPreset) {
+        let low = eqNode.bands[0]
+        let mid = eqNode.bands[1]
+        let high = eqNode.bands[2]
+
+        switch preset {
+        case .flat:
+            eqNode.bypass = true
+            dynamicsNode.bypass = true
+
+        case .nightMode:
+            eqNode.bypass = false
+            low.gain = -3.0
+            mid.gain = 2.5
+            high.gain = -1.0
+            dynamicsNode.bypass = false
+            // Compress dynamic peaks (explosions/gunshots) while boosting quiet dialogue
+            AudioUnitSetParameter(dynamicsNode.audioUnit, kDynamicsProcessorParam_Threshold, kAudioUnitScope_Global, 0, -20.0, 0)
+            AudioUnitSetParameter(dynamicsNode.audioUnit, kDynamicsProcessorParam_HeadRoom, kAudioUnitScope_Global, 0, 6.0, 0)
+            AudioUnitSetParameter(dynamicsNode.audioUnit, kDynamicsProcessorParam_AttackTime, kAudioUnitScope_Global, 0, 0.005, 0)
+            AudioUnitSetParameter(dynamicsNode.audioUnit, kDynamicsProcessorParam_ReleaseTime, kAudioUnitScope_Global, 0, 0.12, 0)
+            AudioUnitSetParameter(dynamicsNode.audioUnit, kDynamicsProcessorParam_OverallGain, kAudioUnitScope_Global, 0, 4.5, 0)
+
+        case .cinemaBass:
+            eqNode.bypass = false
+            low.gain = 4.5
+            mid.gain = 0.0
+            high.gain = 1.5
+            dynamicsNode.bypass = true
+
+        case .dialogueBoost:
+            eqNode.bypass = false
+            low.gain = -2.5
+            mid.gain = 4.0
+            high.gain = 1.0
+            dynamicsNode.bypass = true
         }
     }
 

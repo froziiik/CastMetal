@@ -181,9 +181,26 @@ struct SettingsView: View {
 
     private var imageTab: some View {
         Form {
-            Section("Upscaling & Color") {
+            Section("Display & Upscaling") {
+                Picker("Aspect Mode", selection: $captureManager.settings.aspectMode) {
+                    ForEach(AspectMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+
                 Toggle("MetalFX Spatial Upscaling", isOn: $captureManager.settings.metalFXUpscalingEnabled)
 
+                sliderRow(
+                    title: "Sharpness (CAS)",
+                    valueText: "\(Int(captureManager.settings.sharpening * 100))%",
+                    value: $captureManager.settings.sharpening,
+                    range: 0.0...1.0
+                )
+
+                Toggle("8-Bit Gradient De-Banding", isOn: $captureManager.settings.debandingEnabled)
+            }
+
+            Section("Color & XDR Tone Mapping") {
                 Picker("HDMI RGB Range", selection: $captureManager.settings.rgbRange) {
                     ForEach(RGBRange.allCases) { range in
                         Text(range.rawValue).tag(range)
@@ -203,12 +220,21 @@ struct SettingsView: View {
                     range: -0.5...0.8
                 )
                 sliderRow(
-                    title: "HDR Brightness Boost",
+                    title: "Overall Brightness",
                     valueText: String(format: "%.2fx", captureManager.settings.brightnessBoost),
                     value: $captureManager.settings.brightnessBoost,
                     range: 0.8...1.6
                 )
-                Toggle("Extended Dynamic Range (EDR)", isOn: $captureManager.settings.edrEnabled)
+                Toggle("Extended Dynamic Range (XDR / EDR)", isOn: $captureManager.settings.edrEnabled)
+
+                if captureManager.settings.edrEnabled {
+                    sliderRow(
+                        title: "XDR Highlight Boost",
+                        valueText: String(format: "+%.0f%%", captureManager.settings.xdrHighlightBoost * 100),
+                        value: $captureManager.settings.xdrHighlightBoost,
+                        range: 0.0...1.5
+                    )
+                }
             }
 
             Section("Retro CRT Shader") {
@@ -267,8 +293,16 @@ struct SettingsView: View {
                 )
             }
 
+            Section("HUD & Cutscene Protection") {
+                Toggle("HUD / UI Anti-Ghosting", isOn: $captureManager.settings.hudProtectionEnabled)
+                Toggle("Protect Bottom-Left Minimap", isOn: $captureManager.settings.protectBottomLeftHUD)
+                Toggle("Protect Top-Right HUD", isOn: $captureManager.settings.protectTopRightHUD)
+                Toggle("Auto-Pause During Letterbox Cutscenes", isOn: $captureManager.settings.cutsceneAutoPauseEnabled)
+            }
+
             Section("Capture & System") {
                 Toggle("30s Rolling Replay Buffer (⌘R)", isOn: $captureManager.replayBufferEnabled)
+                Toggle("Discord-Ready Export (< 10 MB)", isOn: $captureManager.settings.discordCompactReplay)
                 Toggle("Auto-Show on USB Capture Plug-in", isOn: $captureManager.autoLaunchOnUSBConnect)
             }
         }
@@ -280,7 +314,32 @@ struct SettingsView: View {
 
     private var audioTab: some View {
         Form {
-            Section("Output Level") {
+            Section("Output Device") {
+                Picker("Route Audio To", selection: Binding(
+                    get: { captureManager.selectedAudioOutputDeviceUID ?? "" },
+                    set: { newValue in
+                        captureManager.selectedAudioOutputDeviceUID = newValue.isEmpty ? nil : newValue
+                    }
+                )) {
+                    Text("System Default").tag("")
+                    ForEach(captureManager.audioOutputDevices) { device in
+                        Text(device.name).tag(device.uid)
+                    }
+                }
+
+                Button("Refresh Output Devices") {
+                    captureManager.refreshAudioOutputDevices()
+                }
+                .controlSize(.small)
+            }
+
+            Section("Output Level & EQ") {
+                Picker("Headphone EQ Preset", selection: $captureManager.settings.audioEQPreset) {
+                    ForEach(AudioEQPreset.allCases) { preset in
+                        Text(preset.rawValue).tag(preset)
+                    }
+                }
+
                 Toggle("Mute Audio (⇧⌘M)", isOn: $captureManager.isMuted)
 
                 VStack(alignment: .leading, spacing: 4) {

@@ -112,6 +112,13 @@ final class CastMetalTests: XCTestCase {
         XCTAssertFalse(FrameGenerator.isStaticScene(meanMotion: 0.01, threshold: 0.0025))
     }
 
+    func testLetterboxCutsceneDetection() {
+        XCTAssertTrue(FrameGenerator.isLetterboxedCutscene(topBarLuma: 0.01, bottomBarLuma: 0.01, centerLuma: 0.35))
+        XCTAssertFalse(FrameGenerator.isLetterboxedCutscene(topBarLuma: 0.25, bottomBarLuma: 0.30, centerLuma: 0.35))
+        // Pure black loading screen should not be misclassified as a cutscene
+        XCTAssertFalse(FrameGenerator.isLetterboxedCutscene(topBarLuma: 0.0, bottomBarLuma: 0.0, centerLuma: 0.01))
+    }
+
     @MainActor
     func testDeviceBlacklistStorePersistenceAndRestore() {
         let suiteName = "com.castmetal.tests.blacklist.\(UUID().uuidString)"
@@ -149,7 +156,7 @@ final class CastMetalTests: XCTestCase {
 
         let fgLib = try device.makeLibrary(source: FrameGenerator.shaderSource, options: nil)
         XCTAssertNotNil(fgLib.makeFunction(name: "computeOpticalFlow"))
-        XCTAssertNotNil(fgLib.makeFunction(name: "reduceMotionMagnitude"))
+        XCTAssertNotNil(fgLib.makeFunction(name: "reduceMotionAndLetterbox"))
         XCTAssertNotNil(fgLib.makeFunction(name: "synthesizeIntermediateFrame"))
     }
 }

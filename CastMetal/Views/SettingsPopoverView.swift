@@ -338,9 +338,11 @@ struct SettingsView: View {
 
                 sliderRow(
                     title: "Static Scene Auto-Pause",
-                    valueText: String(format: "%.4f", captureManager.settings.staticSceneThreshold),
+                    valueText: captureManager.settings.staticSceneThreshold <= 0.00001
+                        ? "Off"
+                        : String(format: "%.4f", captureManager.settings.staticSceneThreshold),
                     value: $captureManager.settings.staticSceneThreshold,
-                    range: 0.0...0.01
+                    range: 0.0...0.003
                 )
             }
 

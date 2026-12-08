@@ -108,8 +108,18 @@ final class CastMetalTests: XCTestCase {
     }
 
     func testStaticSceneThresholdDetection() {
-        XCTAssertTrue(FrameGenerator.isStaticScene(meanMotion: 0.0005, threshold: 0.0025))
-        XCTAssertFalse(FrameGenerator.isStaticScene(meanMotion: 0.01, threshold: 0.0025))
+        XCTAssertTrue(FrameGenerator.isStaticScene(meanMotion: 0.0001, threshold: 0.0003))
+        XCTAssertFalse(FrameGenerator.isStaticScene(meanMotion: 0.001, threshold: 0.0003))
+        // Threshold 0 disables auto-pause
+        XCTAssertFalse(FrameGenerator.isStaticScene(meanMotion: 0.0, threshold: 0.0))
+
+        // 15% of screen moving (e.g. person on webcam or car in static scene) should NOT pause
+        var cells = [Float](repeating: 0.0, count: 256)
+        for i in 0..<38 { cells[i] = 0.002 }
+        let active = cells.withUnsafeBufferPointer {
+            FrameGenerator.activeRegionMotion(from: $0.baseAddress!, count: 256)
+        }
+        XCTAssertFalse(FrameGenerator.isStaticScene(meanMotion: active, threshold: 0.0003))
     }
 
     func testLetterboxCutsceneDetection() {

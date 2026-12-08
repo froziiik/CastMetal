@@ -223,7 +223,22 @@ final class FrameGenerator: @unchecked Sendable {
     }
 
     static func isStaticScene(meanMotion: Float, threshold: Float) -> Bool {
-        meanMotion < max(0, threshold)
+        threshold > 0.00001 && meanMotion < threshold
+    }
+
+    /// Computes the mean motion of the top ~10% most active cells so localized movement
+    /// (e.g. characters, cars, or webcam subject against a static background) does not
+    /// falsely trigger Static Scene Auto-Pause.
+    static func activeRegionMotion(from cells: UnsafePointer<Float>, count: Int = 256) -> Float {
+        guard count > 0 else { return 0 }
+        var values = Array(UnsafeBufferPointer(start: cells, count: count))
+        values.sort(by: >)
+        let topCount = max(1, count / 10)
+        var sum: Float = 0
+        for i in 0..<topCount {
+            sum += values[i]
+        }
+        return sum / Float(topCount)
     }
 
     static func isLetterboxedCutscene(topBarLuma: Float, bottomBarLuma: Float, centerLuma: Float) -> Bool {
@@ -263,10 +278,8 @@ final class FrameGenerator: @unchecked Sendable {
 
         // Zero-stall readback of previous frame's motion & letterbox analysis
         let ptr = summaryBuf.contents().assumingMemoryBound(to: Float.self)
-        var motionSum: Float = 0
-        for i in 0..<256 { motionSum += ptr[i] }
-        let meanMotion = motionSum / 256.0
-        lastMeanMotion = meanMotion
+        let activeMotion = Self.activeRegionMotion(from: ptr, count: 256)
+        lastMeanMotion = activeMotion
 
         var topSum: Float = 0
         var bottomSum: Float = 0
@@ -303,7 +316,7 @@ final class FrameGenerator: @unchecked Sendable {
         }
 
         // 2. Static Scene Auto-Pause
-        if Self.isStaticScene(meanMotion: meanMotion, threshold: settings.staticSceneThreshold) {
+        if Self.isStaticScene(meanMotion: activeMotion, threshold: settings.staticSceneThreshold) {
             return (nil, .staticScene)
         }
 

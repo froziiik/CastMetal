@@ -110,7 +110,7 @@ struct RenderSettings: Codable, Equatable, Sendable {
 
     // Frame Generation & Protection
     var frameGenEnabled: Bool = false
-    var staticSceneThreshold: Float = 0.0025
+    var staticSceneThreshold: Float = 0.0003
     var targetRefreshRate: RefreshRateLock = .auto
     var frameGenBackend: FrameGenBackend = .metalWarp
     var hudProtectionEnabled: Bool = true
@@ -153,7 +153,7 @@ struct RenderSettings: Codable, Equatable, Sendable {
         apertureGrille = try c.decodeIfPresent(Float.self, forKey: .apertureGrille) ?? 0.2
         screenCurvature = try c.decodeIfPresent(Float.self, forKey: .screenCurvature) ?? 0.08
         frameGenEnabled = try c.decodeIfPresent(Bool.self, forKey: .frameGenEnabled) ?? false
-        staticSceneThreshold = try c.decodeIfPresent(Float.self, forKey: .staticSceneThreshold) ?? 0.0025
+        staticSceneThreshold = try c.decodeIfPresent(Float.self, forKey: .staticSceneThreshold) ?? 0.0003
         targetRefreshRate = try c.decodeIfPresent(RefreshRateLock.self, forKey: .targetRefreshRate) ?? .auto
         frameGenBackend = try c.decodeIfPresent(FrameGenBackend.self, forKey: .frameGenBackend) ?? .metalWarp
         hudProtectionEnabled = try c.decodeIfPresent(Bool.self, forKey: .hudProtectionEnabled) ?? true

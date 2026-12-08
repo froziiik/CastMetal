@@ -135,6 +135,8 @@ final class AudioDelayRingBuffer: @unchecked Sendable {
         var delayMs: Double = 0.0
         var gain: Float = 1.0
         var hasPrimed: Bool = false
+        var peakLeft: Float = 0.0
+        var peakRight: Float = 0.0
     }
 
     private let lock: OSAllocatedUnfairLock<State>
@@ -184,19 +186,48 @@ final class AudioDelayRingBuffer: @unchecked Sendable {
             state.writeIndex = 0
             state.readIndex = 0
             state.hasPrimed = false
+            state.peakLeft = 0
+            state.peakRight = 0
         }
+    }
+
+    /// Returns normalized stereo peak levels (`0.0 ... 1.0` mapped from `-60 dB ... 0 dB`)
+    /// and applies smooth decay for UI metering without extra MainActor work during gameplay.
+    func sampleMeterLevels() -> (left: Float, right: Float) {
+        lock.withLock { state in
+            let l = Self.linearToMeter(state.peakLeft * state.gain)
+            let r = Self.linearToMeter(state.peakRight * state.gain)
+            state.peakLeft *= 0.72
+            state.peakRight *= 0.72
+            return (l, r)
+        }
+    }
+
+    private static func linearToMeter(_ linear: Float) -> Float {
+        guard linear > 1e-5 else { return 0 }
+        let db = 20.0 * log10(linear)
+        return max(0, min(1, (db + 60.0) / 60.0))
     }
 
     func writeStereo(left: UnsafePointer<Float>, right: UnsafePointer<Float>, frameCount: Int) {
         guard frameCount > 0 else { return }
         lock.withLockUnchecked { state in
+            var pL = state.peakLeft
+            var pR = state.peakRight
             for i in 0..<frameCount {
                 let idx = state.writeIndex & mask
-                state.left[idx] = left[i]
-                state.right[idx] = right[i]
+                let lv = left[i]
+                let rv = right[i]
+                state.left[idx] = lv
+                state.right[idx] = rv
+                let al = abs(lv)
+                let ar = abs(rv)
+                if al > pL { pL = al }
+                if ar > pR { pR = ar }
                 state.writeIndex &+= 1
             }
-            // Prevent unread backlog from exceeding capacity
+            state.peakLeft = pL
+            state.peakRight = pR
             let maxBuffered = capacityFrames - 1024
             if (state.writeIndex - state.readIndex) > maxBuffered {
                 state.readIndex = state.writeIndex - maxBuffered
@@ -207,12 +238,22 @@ final class AudioDelayRingBuffer: @unchecked Sendable {
     func writeInterleavedStereo(_ samples: UnsafePointer<Float>, frameCount: Int) {
         guard frameCount > 0 else { return }
         lock.withLockUnchecked { state in
+            var pL = state.peakLeft
+            var pR = state.peakRight
             for i in 0..<frameCount {
                 let idx = state.writeIndex & mask
-                state.left[idx] = samples[i * 2]
-                state.right[idx] = samples[i * 2 + 1]
+                let lv = samples[i * 2]
+                let rv = samples[i * 2 + 1]
+                state.left[idx] = lv
+                state.right[idx] = rv
+                let al = abs(lv)
+                let ar = abs(rv)
+                if al > pL { pL = al }
+                if ar > pR { pR = ar }
                 state.writeIndex &+= 1
             }
+            state.peakLeft = pL
+            state.peakRight = pR
             let maxBuffered = capacityFrames - 1024
             if (state.writeIndex - state.readIndex) > maxBuffered {
                 state.readIndex = state.writeIndex - maxBuffered
@@ -223,13 +264,18 @@ final class AudioDelayRingBuffer: @unchecked Sendable {
     func writeMono(_ samples: UnsafePointer<Float>, frameCount: Int) {
         guard frameCount > 0 else { return }
         lock.withLockUnchecked { state in
+            var pL = state.peakLeft
             for i in 0..<frameCount {
                 let idx = state.writeIndex & mask
                 let s = samples[i]
                 state.left[idx] = s
                 state.right[idx] = s
+                let a = abs(s)
+                if a > pL { pL = a }
                 state.writeIndex &+= 1
             }
+            state.peakLeft = pL
+            state.peakRight = max(state.peakRight, pL)
             let maxBuffered = capacityFrames - 1024
             if (state.writeIndex - state.readIndex) > maxBuffered {
                 state.readIndex = state.writeIndex - maxBuffered

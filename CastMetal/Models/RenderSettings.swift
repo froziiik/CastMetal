@@ -45,6 +45,28 @@ enum AspectMode: String, Codable, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+enum RotationAngle: Int, Codable, CaseIterable, Identifiable, Sendable {
+    case deg0 = 0
+    case deg90 = 90
+    case deg180 = 180
+    case deg270 = 270
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .deg0: return "0° (Normal)"
+        case .deg90: return "90° (TATE CW)"
+        case .deg180: return "180° (Flipped)"
+        case .deg270: return "270° (TATE CCW)"
+        }
+    }
+
+    var swapsDimensions: Bool {
+        self == .deg90 || self == .deg270
+    }
+}
+
 enum AudioEQPreset: String, Codable, CaseIterable, Identifiable, Sendable {
     case flat = "Flat (Reference)"
     case nightMode = "Night Mode"
@@ -57,25 +79,34 @@ enum AudioEQPreset: String, Codable, CaseIterable, Identifiable, Sendable {
 /// Complete, Codable rendering and audio sync configuration shared by
 /// the Metal pipeline, audio engine, UI controls, and per-game profiles.
 struct RenderSettings: Codable, Equatable, Sendable {
-    // Color, Range & XDR Tone Mapping
+    // Color, Range, LUT & XDR Tone Mapping
     var rgbRange: RGBRange = .full
     var contrast: Float = 1.0          // 0.5 ... 1.5
     var vibrance: Float = 0.0          // -0.5 ... 0.8
     var brightnessBoost: Float = 1.0   // 0.8 ... 1.6
     var edrEnabled: Bool = false
-    var xdrHighlightBoost: Float = 0.0 // 0.0 ... 1.5 (perceptual inverse tone mapping into EDR headroom)
+    var xdrHighlightBoost: Float = 0.0 // 0.0 ... 1.5
+    var lutPath: String? = nil         // Path to .cube 3D LUT file
+    var lutIntensity: Float = 1.0      // 0.0 ... 1.0
 
-    // Upscaling, Sharpening & De-Banding
+    // Upscaling, Sharpening, De-Banding & Framing
     var metalFXUpscalingEnabled: Bool = true
-    var sharpening: Float = 0.2        // 0.0 ... 1.0 (Contrast-Adaptive Sharpening)
-    var debandingEnabled: Bool = true  // Smooths 8-bit sky / dark gradient banding
+    var sharpening: Float = 0.2        // 0.0 ... 1.0
+    var debandingEnabled: Bool = true
     var aspectMode: AspectMode = .fit
+    var overscanCrop: Float = 0.0      // 0.0 ... 0.15
+    var customZoom: Float = 1.0        // 1.0 ... 2.0
+    var rotation: RotationAngle = .deg0
+
+    // Before / After Live Comparison (⌘\)
+    var splitScreenComparison: Bool = false
+    var splitScreenPosition: Float = 0.5 // 0.05 ... 0.95
 
     // Retro CRT Post-Processing
     var crtEnabled: Bool = false
-    var scanlineIntensity: Float = 0.35 // 0.0 ... 1.0
-    var apertureGrille: Float = 0.2     // 0.0 ... 1.0
-    var screenCurvature: Float = 0.08   // 0.0 ... 0.25
+    var scanlineIntensity: Float = 0.35
+    var apertureGrille: Float = 0.2
+    var screenCurvature: Float = 0.08
 
     // Frame Generation & Protection
     var frameGenEnabled: Bool = false
@@ -87,12 +118,14 @@ struct RenderSettings: Codable, Equatable, Sendable {
     var protectTopRightHUD: Bool = true
     var cutsceneAutoPauseEnabled: Bool = true
 
-    // Audio Sync & Headphone Processing
+    // Audio Sync & Multitasking
     var audioDelayMs: Double = 0.0     // 0 ... 250 ms
     var audioEQPreset: AudioEQPreset = .flat
+    var muteWhenUnfocused: Bool = false
+    var pauseWhenMinimized: Bool = true
 
     // Replay Export
-    var discordCompactReplay: Bool = false // Target < 10 MB for Discord without Nitro
+    var discordCompactReplay: Bool = false
 
     init() {}
 
@@ -104,10 +137,17 @@ struct RenderSettings: Codable, Equatable, Sendable {
         brightnessBoost = try c.decodeIfPresent(Float.self, forKey: .brightnessBoost) ?? 1.0
         edrEnabled = try c.decodeIfPresent(Bool.self, forKey: .edrEnabled) ?? false
         xdrHighlightBoost = try c.decodeIfPresent(Float.self, forKey: .xdrHighlightBoost) ?? 0.0
+        lutPath = try c.decodeIfPresent(String.self, forKey: .lutPath)
+        lutIntensity = try c.decodeIfPresent(Float.self, forKey: .lutIntensity) ?? 1.0
         metalFXUpscalingEnabled = try c.decodeIfPresent(Bool.self, forKey: .metalFXUpscalingEnabled) ?? true
         sharpening = try c.decodeIfPresent(Float.self, forKey: .sharpening) ?? 0.2
         debandingEnabled = try c.decodeIfPresent(Bool.self, forKey: .debandingEnabled) ?? true
         aspectMode = try c.decodeIfPresent(AspectMode.self, forKey: .aspectMode) ?? .fit
+        overscanCrop = try c.decodeIfPresent(Float.self, forKey: .overscanCrop) ?? 0.0
+        customZoom = try c.decodeIfPresent(Float.self, forKey: .customZoom) ?? 1.0
+        rotation = try c.decodeIfPresent(RotationAngle.self, forKey: .rotation) ?? .deg0
+        splitScreenComparison = try c.decodeIfPresent(Bool.self, forKey: .splitScreenComparison) ?? false
+        splitScreenPosition = try c.decodeIfPresent(Float.self, forKey: .splitScreenPosition) ?? 0.5
         crtEnabled = try c.decodeIfPresent(Bool.self, forKey: .crtEnabled) ?? false
         scanlineIntensity = try c.decodeIfPresent(Float.self, forKey: .scanlineIntensity) ?? 0.35
         apertureGrille = try c.decodeIfPresent(Float.self, forKey: .apertureGrille) ?? 0.2
@@ -122,6 +162,8 @@ struct RenderSettings: Codable, Equatable, Sendable {
         cutsceneAutoPauseEnabled = try c.decodeIfPresent(Bool.self, forKey: .cutsceneAutoPauseEnabled) ?? true
         audioDelayMs = try c.decodeIfPresent(Double.self, forKey: .audioDelayMs) ?? 0.0
         audioEQPreset = try c.decodeIfPresent(AudioEQPreset.self, forKey: .audioEQPreset) ?? .flat
+        muteWhenUnfocused = try c.decodeIfPresent(Bool.self, forKey: .muteWhenUnfocused) ?? false
+        pauseWhenMinimized = try c.decodeIfPresent(Bool.self, forKey: .pauseWhenMinimized) ?? true
         discordCompactReplay = try c.decodeIfPresent(Bool.self, forKey: .discordCompactReplay) ?? false
     }
 }

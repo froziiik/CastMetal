@@ -24,6 +24,10 @@ struct TelemetrySnapshot: Sendable {
 private struct AspectUniforms {
     var scale: SIMD2<Float>
     var offset: SIMD2<Float>
+    var crop: Float
+    var zoom: Float
+    var rotationIndex: Int32
+    var padding: Int32 = 0
 }
 
 private struct ColorGradingUniforms {
@@ -44,6 +48,10 @@ private struct PostProcessUniforms {
     var debandingEnabled: Float
     var xdrHighlightBoost: Float
     var edrEnabled: Float
+    var lutEnabled: Float
+    var lutIntensity: Float
+    var splitEnabled: Float
+    var splitPosition: Float
     var resolution: SIMD2<Float>
 }
 
@@ -51,8 +59,8 @@ private struct PostProcessUniforms {
 /// 1. Zero-copy `CVMetalTextureCache` ingest + RGB Limited/Full & color grading
 /// 2. Optional GPU optical-flow motion-compensated frame generation (2x FPS + HUD/Cutscene protection)
 /// 3. Optional `MTLFXSpatialScaler` edge-aware Retina upscaling
-/// 4. Final presentation with CAS sharpening, 8-bit de-banding, perceptual XDR highlight boost,
-///    optional Retro CRT shader, and notch-aware aspect modes (`16:9 Fit`, `Fill Below Notch`, `Full Fill`).
+/// 4. Final presentation with CAS sharpening, 8-bit de-banding, 3D `.cube` LUT, perceptual XDR highlight boost,
+///    optional Retro CRT shader, overscan crop/zoom/90° rotation, and live Before/After split-screen wipe.
 final class MetalVideoRenderer: @unchecked Sendable {
     let device: MTLDevice
     private let commandQueue: MTLCommandQueue
@@ -69,7 +77,19 @@ final class MetalVideoRenderer: @unchecked Sendable {
     private var upscaledTexture: MTLTexture?
     private var scalerKey: (Int, Int, Int, Int, MTLPixelFormat) = (0, 0, 0, 0, .invalid)
 
+    // Optional raw (ungraded) texture used only when Before/After split-screen is enabled
+    private var rawComparisonTexture: MTLTexture?
+
+    // 3D LUT state
+    private let identityLUTTexture: MTLTexture
+    private struct LUTBox: @unchecked Sendable {
+        var path: String?
+        var texture: MTLTexture?
+    }
+    private let lutLock = OSAllocatedUnfairLock<LUTBox>(initialState: LUTBox())
+
     private var latestSourceTexture: MTLTexture?
+    private let pausedLock = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     private struct LayerBox: @unchecked Sendable {
         weak var layer: CAMetalLayer?
@@ -123,11 +143,16 @@ final class MetalVideoRenderer: @unchecked Sendable {
     struct VertexOut {
         float4 position [[position]];
         float2 texCoord;
+        float2 screenUV;
     };
 
     struct AspectUniforms {
         float2 scale;
         float2 offset;
+        float crop;
+        float zoom;
+        int rotationIndex;
+        int padding;
     };
 
     struct ColorGradingUniforms {
@@ -148,6 +173,10 @@ final class MetalVideoRenderer: @unchecked Sendable {
         float debandingEnabled;
         float xdrHighlightBoost;
         float edrEnabled;
+        float lutEnabled;
+        float lutIntensity;
+        float splitEnabled;
+        float splitPosition;
         float2 resolution;
     };
 
@@ -167,6 +196,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
         VertexOut out;
         out.position = float4(positions[vertexID], 0.0, 1.0);
         out.texCoord = texCoords[vertexID];
+        out.screenUV = texCoords[vertexID];
         return out;
     }
 
@@ -186,9 +216,27 @@ final class MetalVideoRenderer: @unchecked Sendable {
             float2(0.0, 0.0),
             float2(1.0, 0.0)
         };
+
+        float2 pos = positions[vertexID] * aspect.scale + aspect.offset;
+        float2 uv = texCoords[vertexID];
+
+        // Apply 90-degree rotation steps (TATE mode)
+        if (aspect.rotationIndex == 1) {
+            uv = float2(uv.y, 1.0 - uv.x);
+        } else if (aspect.rotationIndex == 2) {
+            uv = float2(1.0 - uv.x, 1.0 - uv.y);
+        } else if (aspect.rotationIndex == 3) {
+            uv = float2(1.0 - uv.y, uv.x);
+        }
+
+        // Apply overscan crop & custom zoom around center
+        float span = max(0.2, (1.0 - 2.0 * aspect.crop) / max(1.0, aspect.zoom));
+        uv = (uv - 0.5) * span + 0.5;
+
         VertexOut out;
-        out.position = float4(positions[vertexID] * aspect.scale + aspect.offset, 0.0, 1.0);
-        out.texCoord = texCoords[vertexID];
+        out.position = float4(pos, 0.0, 1.0);
+        out.texCoord = uv;
+        out.screenUV = float2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);
         return out;
     }
 
@@ -234,7 +282,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
         return float4(applyColorGrading(rgb, u), 1.0);
     }
 
-    // Fast hash for subtle triangular dither during 8-bit de-banding
     inline float hash12(float2 p) {
         float3 p3 = fract(float3(p.xyx) * 0.1031);
         p3 += dot(p3, p3.yzx + 33.33);
@@ -244,11 +291,24 @@ final class MetalVideoRenderer: @unchecked Sendable {
     fragment float4 fragmentPresent(
         VertexOut in [[stage_in]],
         texture2d<float, access::sample> sourceTexture [[texture(0)]],
+        texture2d<float, access::sample> rawTexture [[texture(1)]],
+        texture3d<float, access::sample> lutTexture [[texture(2)]],
         constant PostProcessUniforms &u [[buffer(0)]]
     ) {
         constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
         float2 uv = in.texCoord;
         float2 texel = 1.0 / max(u.resolution, float2(1.0));
+
+        // Live Before / After split-screen wipe
+        if (u.splitEnabled > 0.5) {
+            float dist = abs(in.screenUV.x - u.splitPosition);
+            if (dist < 0.0012) {
+                return float4(1.0, 1.0, 1.0, 1.0);
+            }
+            if (in.screenUV.x < u.splitPosition) {
+                return float4(rawTexture.sample(s, uv).rgb, 1.0);
+            }
+        }
 
         // Optional CRT barrel curvature before sampling
         float2 centered = uv * 2.0 - 1.0;
@@ -264,7 +324,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
         float3 center = sourceTexture.sample(s, uv).rgb;
         float3 rgb = center;
 
-        // 1. 8-bit Gradient De-Banding (smooths sky / night-time UVC capture banding)
+        // 1. 8-bit Gradient De-Banding
         if (u.debandingEnabled > 0.5) {
             float2 r = texel * 6.0;
             float3 d1 = sourceTexture.sample(s, clamp(uv + float2( r.x,  r.y), 0.0, 1.0)).rgb;
@@ -274,13 +334,12 @@ final class MetalVideoRenderer: @unchecked Sendable {
             float3 avg = 0.25 * (d1 + d2 + d3 + d4);
             float3 diff = abs(rgb - avg);
             float maxDiff = max(diff.r, max(diff.g, diff.b));
-            // Only smooth flat/gradual regions (< 14/255), leaving sharp edges untouched
             float blend = 1.0 - smoothstep(0.015, 0.055, maxDiff);
             float dither = (hash12(in.position.xy) - 0.5) / 255.0;
             rgb = mix(rgb, avg + dither, blend * 0.75);
         }
 
-        // 2. Contrast-Adaptive Sharpening (CAS / RCAS-style 5-tap with zero ringing)
+        // 2. Contrast-Adaptive Sharpening (CAS)
         if (u.sharpening > 0.005) {
             float3 n = sourceTexture.sample(s, clamp(uv + float2(0.0, -texel.y), 0.0, 1.0)).rgb;
             float3 south = sourceTexture.sample(s, clamp(uv + float2(0.0,  texel.y), 0.0, 1.0)).rgb;
@@ -290,7 +349,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
             float3 minRGB = min(rgb, min(min(n, south), min(w, e)));
             float3 maxRGB = max(rgb, max(max(n, south), max(w, e)));
 
-            // Local contrast-adaptive weight avoids over-sharpening already high-contrast edges
             float3 contrast = maxRGB - minRGB;
             float3 amp = saturate(min(minRGB, 1.0 - maxRGB) / max(maxRGB, float3(1e-4)));
             amp = sqrt(amp);
@@ -300,7 +358,13 @@ final class MetalVideoRenderer: @unchecked Sendable {
             rgb = clamp(sharp, minRGB, maxRGB);
         }
 
-        // 3. Optional Retro CRT scanlines & aperture grille
+        // 3. Custom 3D .cube LUT Color Grading
+        if (u.lutEnabled > 0.5 && u.lutIntensity > 0.005) {
+            float3 lutSample = lutTexture.sample(s, saturate(rgb)).rgb;
+            rgb = mix(rgb, lutSample, u.lutIntensity);
+        }
+
+        // 4. Optional Retro CRT scanlines & aperture grille
         if (u.crtEnabled > 0.5) {
             float scanPhase = sin(uv.y * u.resolution.y * 3.14159265);
             float scanMask = mix(1.0, 0.65 + 0.35 * scanPhase * scanPhase, u.scanlineIntensity);
@@ -316,7 +380,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
             rgb = rgb * scanMask * grilleMask * vig;
         }
 
-        // 4. Perceptual SDR -> XDR Highlight Boost (Inverse Tone Mapping into EDR headroom > 1.0)
+        // 5. Perceptual SDR -> XDR Highlight Boost
         if (u.edrEnabled > 0.5 && u.xdrHighlightBoost > 0.005) {
             float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
             float highlight = smoothstep(0.60, 1.0, luma);
@@ -331,7 +395,8 @@ final class MetalVideoRenderer: @unchecked Sendable {
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
               let commandQueue = device.makeCommandQueue(),
-              let library = try? device.makeLibrary(source: Self.shaderSource, options: nil) else {
+              let library = try? device.makeLibrary(source: Self.shaderSource, options: nil),
+              let identityLUT = LUTLoader.makeIdentityTexture(device: device) else {
             return nil
         }
 
@@ -381,6 +446,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
         self.device = device
         self.commandQueue = commandQueue
         self.textureCache = textureCache
+        self.identityLUTTexture = identityLUT
         self.frameGenerator = FrameGenerator(device: device)
     }
 
@@ -399,6 +465,10 @@ final class MetalVideoRenderer: @unchecked Sendable {
         }
     }
 
+    func setRenderingPaused(_ paused: Bool) {
+        pausedLock.withLock { $0 = paused }
+    }
+
     func updateSettings(_ newSettings: RenderSettings) {
         let previous = settingsLock.withLock { current -> RenderSettings in
             let old = current
@@ -409,8 +479,18 @@ final class MetalVideoRenderer: @unchecked Sendable {
            previous.frameGenBackend != newSettings.frameGenBackend {
             frameGenerator?.resetHistory()
         }
+        if previous.lutPath != newSettings.lutPath {
+            reloadLUTIfNeeded(path: newSettings.lutPath)
+        }
         let box = layerLock.withLock { $0 }
         applyLayerDisplaySettings(box: box, settings: newSettings)
+    }
+
+    private func reloadLUTIfNeeded(path: String?) {
+        let loaded = LUTBox(path: path, texture: path.flatMap { LUTLoader.loadTexture(fromPath: $0, device: device) })
+        lutLock.withLock { box in
+            box = loaded
+        }
     }
 
     private func applyLayerDisplaySettings(box: LayerBox, settings: RenderSettings) {
@@ -432,6 +512,8 @@ final class MetalVideoRenderer: @unchecked Sendable {
     }
 
     func render(pixelBuffer: CVPixelBuffer) {
+        if pausedLock.withLock({ $0 }) { return }
+
         let layerState = layerLock.withLock { $0 }
         guard let metalLayer = layerState.layer else { return }
 
@@ -456,13 +538,43 @@ final class MetalVideoRenderer: @unchecked Sendable {
 
             guard let ingestCmd = commandQueue.makeCommandBuffer() else { return }
 
+            // PASS 1: Graded ingest
             guard encodeIngestPass(
                 commandBuffer: ingestCmd,
                 pixelBuffer: pixelBuffer,
                 destination: currentTarget,
-                settings: settings
+                settings: settings,
+                rawBypass: false
             ) else {
                 return
+            }
+
+            // Optional raw bypass pass ONLY when live Before/After split-screen is active
+            var rawTexForSplit: MTLTexture = currentTarget
+            if settings.splitScreenComparison {
+                if rawComparisonTexture == nil ||
+                   rawComparisonTexture?.width != width ||
+                   rawComparisonTexture?.height != height {
+                    let desc = MTLTextureDescriptor.texture2DDescriptor(
+                        pixelFormat: .bgra8Unorm,
+                        width: width,
+                        height: height,
+                        mipmapped: false
+                    )
+                    desc.usage = [.shaderRead, .renderTarget]
+                    desc.storageMode = .private
+                    rawComparisonTexture = device.makeTexture(descriptor: desc)
+                }
+                if let rawDest = rawComparisonTexture,
+                   encodeIngestPass(
+                       commandBuffer: ingestCmd,
+                       pixelBuffer: pixelBuffer,
+                       destination: rawDest,
+                       settings: settings,
+                       rawBypass: true
+                   ) {
+                    rawTexForSplit = rawDest
+                }
             }
 
             latestSourceTexture = currentTarget
@@ -491,6 +603,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                     metalLayer: metalLayer,
                     topNotchFraction: layerState.topNotchFraction,
                     source: presentTexA,
+                    rawSource: rawTexForSplit,
                     settings: settings,
                     minimumDuration: nil
                 )
@@ -511,6 +624,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                         metalLayer: metalLayer,
                         topNotchFraction: layerState.topNotchFraction,
                         source: presentTexB,
+                        rawSource: rawTexForSplit,
                         settings: settings,
                         minimumDuration: minDuration
                     )
@@ -535,6 +649,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                     metalLayer: metalLayer,
                     topNotchFraction: layerState.topNotchFraction,
                     source: presentTex,
+                    rawSource: rawTexForSplit,
                     settings: settings,
                     minimumDuration: settings.targetRefreshRate.frameIntervalSeconds
                 )
@@ -651,7 +766,8 @@ final class MetalVideoRenderer: @unchecked Sendable {
         commandBuffer: MTLCommandBuffer,
         pixelBuffer: CVPixelBuffer,
         destination: MTLTexture,
-        settings: RenderSettings
+        settings: RenderSettings,
+        rawBypass: Bool
     ) -> Bool {
         let renderPass = MTLRenderPassDescriptor()
         renderPass.colorAttachments[0].texture = destination
@@ -668,10 +784,10 @@ final class MetalVideoRenderer: @unchecked Sendable {
         var grading = ColorGradingUniforms(
             colorMatrix: Self.identityMatrix,
             offset: .zero,
-            isLimitedRGB: settings.rgbRange == .limited ? 1.0 : 0.0,
-            contrast: settings.contrast,
-            vibrance: settings.vibrance,
-            brightnessBoost: settings.brightnessBoost
+            isLimitedRGB: (!rawBypass && settings.rgbRange == .limited) ? 1.0 : 0.0,
+            contrast: rawBypass ? 1.0 : settings.contrast,
+            vibrance: rawBypass ? 0.0 : settings.vibrance,
+            brightnessBoost: rawBypass ? 1.0 : settings.brightnessBoost
         )
 
         switch pixelFormat {
@@ -791,20 +907,28 @@ final class MetalVideoRenderer: @unchecked Sendable {
         metalLayer: CAMetalLayer,
         topNotchFraction: Float,
         source: MTLTexture,
+        rawSource: MTLTexture,
         settings: RenderSettings,
         minimumDuration: CFTimeInterval?
     ) {
         guard let drawable = metalLayer.nextDrawable() else { return }
 
+        let effectiveWidth = settings.rotation.swapsDimensions ? Float(source.height) : Float(source.width)
+        let effectiveHeight = settings.rotation.swapsDimensions ? Float(source.width) : Float(source.height)
+
         var aspectUniforms = Self.aspectTransform(
             mode: settings.aspectMode,
-            videoWidth: Float(source.width),
-            videoHeight: Float(source.height),
+            videoWidth: effectiveWidth,
+            videoHeight: effectiveHeight,
             drawableWidth: Float(drawable.texture.width),
             drawableHeight: Float(drawable.texture.height),
-            topNotchFraction: topNotchFraction
+            topNotchFraction: topNotchFraction,
+            crop: settings.overscanCrop,
+            zoom: settings.customZoom,
+            rotation: settings.rotation
         )
 
+        let activeLUT = lutLock.withLock { $0 }.texture
         let isEDRDrawable = (drawable.texture.pixelFormat == .rgba16Float)
         var postUniforms = PostProcessUniforms(
             crtEnabled: settings.crtEnabled ? 1.0 : 0.0,
@@ -815,6 +939,10 @@ final class MetalVideoRenderer: @unchecked Sendable {
             debandingEnabled: settings.debandingEnabled ? 1.0 : 0.0,
             xdrHighlightBoost: settings.xdrHighlightBoost,
             edrEnabled: (settings.edrEnabled && isEDRDrawable) ? 1.0 : 0.0,
+            lutEnabled: activeLUT != nil ? 1.0 : 0.0,
+            lutIntensity: settings.lutIntensity,
+            splitEnabled: settings.splitScreenComparison ? 1.0 : 0.0,
+            splitPosition: settings.splitScreenPosition,
             resolution: SIMD2<Float>(Float(source.width), Float(source.height))
         )
 
@@ -828,6 +956,8 @@ final class MetalVideoRenderer: @unchecked Sendable {
             encoder.setRenderPipelineState(isEDRDrawable ? presentPipelineEDR : presentPipelineSDR)
             encoder.setVertexBytes(&aspectUniforms, length: MemoryLayout<AspectUniforms>.stride, index: 0)
             encoder.setFragmentTexture(source, index: 0)
+            encoder.setFragmentTexture(rawSource, index: 1)
+            encoder.setFragmentTexture(activeLUT ?? identityLUTTexture, index: 2)
             encoder.setFragmentBytes(&postUniforms, length: MemoryLayout<PostProcessUniforms>.stride, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             encoder.endEncoding()
@@ -939,41 +1069,36 @@ final class MetalVideoRenderer: @unchecked Sendable {
         videoHeight: Float,
         drawableWidth: Float,
         drawableHeight: Float,
-        topNotchFraction: Float
+        topNotchFraction: Float,
+        crop: Float,
+        zoom: Float,
+        rotation: RotationAngle
     ) -> AspectUniforms {
         let videoAspect = videoWidth / max(1, videoHeight)
         let drawableAspect = drawableWidth / max(1, drawableHeight)
+        let rotIdx: Int32 = Int32(rotation.rawValue / 90)
 
         switch mode {
         case .fit:
-            if videoAspect > drawableAspect {
-                return AspectUniforms(scale: SIMD2<Float>(1.0, drawableAspect / videoAspect), offset: .zero)
-            } else {
-                return AspectUniforms(scale: SIMD2<Float>(videoAspect / drawableAspect, 1.0), offset: .zero)
-            }
+            let scale: SIMD2<Float> = videoAspect > drawableAspect
+                ? SIMD2<Float>(1.0, drawableAspect / videoAspect)
+                : SIMD2<Float>(videoAspect / drawableAspect, 1.0)
+            return AspectUniforms(scale: scale, offset: .zero, crop: crop, zoom: zoom, rotationIndex: rotIdx)
 
         case .fullFill:
-            if videoAspect > drawableAspect {
-                return AspectUniforms(scale: SIMD2<Float>(videoAspect / drawableAspect, 1.0), offset: .zero)
-            } else {
-                return AspectUniforms(scale: SIMD2<Float>(1.0, drawableAspect / videoAspect), offset: .zero)
-            }
+            let scale: SIMD2<Float> = videoAspect > drawableAspect
+                ? SIMD2<Float>(videoAspect / drawableAspect, 1.0)
+                : SIMD2<Float>(1.0, drawableAspect / videoAspect)
+            return AspectUniforms(scale: scale, offset: .zero, crop: crop, zoom: zoom, rotationIndex: rotIdx)
 
         case .fillBelowNotch:
             let usableHeightFraction = max(0.5, 1.0 - topNotchFraction)
             let usableAspect = drawableWidth / max(1, drawableHeight * usableHeightFraction)
-            let yOffset = -topNotchFraction // Shift quad downward in NDC (-1..1) so top edge sits below notch
-            if videoAspect > usableAspect {
-                return AspectUniforms(
-                    scale: SIMD2<Float>(videoAspect / usableAspect, usableHeightFraction),
-                    offset: SIMD2<Float>(0, yOffset)
-                )
-            } else {
-                return AspectUniforms(
-                    scale: SIMD2<Float>(1.0, (usableAspect / videoAspect) * usableHeightFraction),
-                    offset: SIMD2<Float>(0, yOffset)
-                )
-            }
+            let yOffset = -topNotchFraction
+            let scale: SIMD2<Float> = videoAspect > usableAspect
+                ? SIMD2<Float>(videoAspect / usableAspect, usableHeightFraction)
+                : SIMD2<Float>(1.0, (usableAspect / videoAspect) * usableHeightFraction)
+            return AspectUniforms(scale: scale, offset: SIMD2<Float>(0, yOffset), crop: crop, zoom: zoom, rotationIndex: rotIdx)
         }
     }
 }

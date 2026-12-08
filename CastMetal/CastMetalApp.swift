@@ -61,6 +61,13 @@ struct CastMetalApp: App {
                 }
                 .keyboardShortcut("g", modifiers: .command)
 
+                Button(captureManager.settings.splitScreenComparison
+                       ? "Disable Split-Screen Comparison"
+                       : "Before / After Split-Screen") {
+                    captureManager.toggleSplitScreenComparison()
+                }
+                .keyboardShortcut("\\", modifiers: .command)
+
                 Button(captureManager.isMuted ? "Unmute Audio" : "Mute Audio") {
                     captureManager.isMuted.toggle()
                 }
@@ -68,6 +75,15 @@ struct CastMetalApp: App {
             }
 
             CommandMenu("Capture") {
+                Button(captureManager.isRecording
+                       ? "Stop Recording (\(formatDuration(captureManager.recordingElapsedSeconds)))"
+                       : "Start Recording (MP4)") {
+                    captureManager.toggleRecording()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+
+                Divider()
+
                 Button("Save Lossless Screenshot (PNG)") {
                     captureManager.captureScreenshot()
                 }
@@ -97,7 +113,6 @@ struct CastMetalApp: App {
                     captureManager.refreshDevices(autoSelect: captureManager.selectedVideoDeviceID == nil)
                     captureManager.reconfigureSession()
                 }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
             }
 
             CommandMenu("Profiles") {
@@ -125,7 +140,7 @@ struct CastMetalApp: App {
         }
 
         // Top Bar Menu (MenuBarExtra) — primary control hub for borderless viewer
-        MenuBarExtra("CastMetal", systemImage: captureManager.isRunning ? "tv.fill" : "tv") {
+        MenuBarExtra {
             Text(captureManager.isRunning ? "Streaming: \(captureManager.activeFormatSummary)" : "CastMetal Idle")
                 .font(.caption)
 
@@ -160,7 +175,17 @@ struct CastMetalApp: App {
                 captureManager.toggleFrameGeneration()
             }
 
+            Button(captureManager.settings.splitScreenComparison ? "Split-Screen: On" : "Before / After Split-Screen") {
+                captureManager.toggleSplitScreenComparison()
+            }
+
             Divider()
+
+            Button(captureManager.isRecording
+                   ? "● Stop Recording (\(formatDuration(captureManager.recordingElapsedSeconds)))"
+                   : "Start Recording (MP4)") {
+                captureManager.toggleRecording()
+            }
 
             Button("Save Screenshot (PNG)") {
                 captureManager.captureScreenshot()
@@ -194,10 +219,24 @@ struct CastMetalApp: App {
 
             Divider()
 
+            Button("Check for Updates…") {
+                Task {
+                    await UpdateChecker.checkForUpdates()
+                }
+            }
+
             Button("Quit CastMetal") {
                 NSApp.terminate(nil)
             }
             .keyboardShortcut("q", modifiers: .command)
+        } label: {
+            Image("MenuBarIcon")
+                .renderingMode(.template)
+                .accessibilityLabel("CastMetal")
         }
+    }
+
+    private func formatDuration(_ seconds: Int) -> String {
+        String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 }

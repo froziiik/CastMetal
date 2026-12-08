@@ -20,6 +20,14 @@ final class CaptureRecorder: @unchecked Sendable {
     private var currentSegmentStart: CMTime?
     private var completedSegments: [URL] = []
 
+    // Full-length direct gameplay recording state
+    private var isRecordingFull = false
+    private var fullWriter: AVAssetWriter?
+    private var fullVideoInput: AVAssetWriterInput?
+    private var fullAudioInput: AVAssetWriterInput?
+    private var fullRecordingURL: URL?
+    private var fullRecordingStartedSession = false
+
     private let tempDirectory: URL
 
     init() {
@@ -51,6 +59,43 @@ final class CaptureRecorder: @unchecked Sendable {
         return url
     }
 
+    // MARK: - Full-Length Gameplay Recording (⇧⌘R)
+
+    func startFullRecording() {
+        writerQueue.async { [weak self] in
+            guard let self, !self.isRecordingFull else { return }
+            self.isRecordingFull = true
+            self.fullRecordingStartedSession = false
+        }
+    }
+
+    func stopFullRecording() async -> URL? {
+        await withCheckedContinuation { continuation in
+            writerQueue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                self.isRecordingFull = false
+                guard let writer = self.fullWriter, let url = self.fullRecordingURL else {
+                    self.resetFullRecordingState()
+                    continuation.resume(returning: nil)
+                    return
+                }
+                self.fullVideoInput?.markAsFinished()
+                self.fullAudioInput?.markAsFinished()
+
+                let sem = DispatchSemaphore(value: 0)
+                writer.finishWriting { sem.signal() }
+                sem.wait()
+
+                let finalURL = (writer.status == .completed) ? url : nil
+                self.resetFullRecordingState()
+                continuation.resume(returning: finalURL)
+            }
+        }
+    }
+
     // MARK: - 30-Second Rolling Replay Buffer
 
     func setReplayBufferEnabled(_ enabled: Bool) {
@@ -67,34 +112,54 @@ final class CaptureRecorder: @unchecked Sendable {
 
     func appendVideo(sampleBuffer: CMSampleBuffer) {
         writerQueue.async { [weak self] in
-            guard let self, self.isBuffering else { return }
+            guard let self else { return }
             guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer) else { return }
             let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             guard pts.isValid else { return }
 
-            if self.currentWriter == nil {
-                let dims = CMVideoFormatDescriptionGetDimensions(formatDesc)
-                self.startNewSegment(width: Int(dims.width), height: Int(dims.height), startTime: pts)
-            } else if let start = self.currentSegmentStart,
-                      CMTimeGetSeconds(CMTimeSubtract(pts, start)) >= self.segmentDurationSeconds {
-                self.rotateSegment(formatDesc: formatDesc, nextStartTime: pts)
+            if self.isBuffering {
+                if self.currentWriter == nil {
+                    let dims = CMVideoFormatDescriptionGetDimensions(formatDesc)
+                    self.startNewSegment(width: Int(dims.width), height: Int(dims.height), startTime: pts)
+                } else if let start = self.currentSegmentStart,
+                          CMTimeGetSeconds(CMTimeSubtract(pts, start)) >= self.segmentDurationSeconds {
+                    self.rotateSegment(formatDesc: formatDesc, nextStartTime: pts)
+                }
+
+                if let videoInput = self.videoInput, videoInput.isReadyForMoreMediaData {
+                    videoInput.append(sampleBuffer)
+                }
             }
 
-            if let videoInput = self.videoInput, videoInput.isReadyForMoreMediaData {
-                videoInput.append(sampleBuffer)
+            if self.isRecordingFull {
+                if self.fullWriter == nil {
+                    let dims = CMVideoFormatDescriptionGetDimensions(formatDesc)
+                    self.setupFullRecordingWriter(width: Int(dims.width), height: Int(dims.height), startTime: pts)
+                }
+                if self.fullRecordingStartedSession,
+                   let vIn = self.fullVideoInput, vIn.isReadyForMoreMediaData {
+                    vIn.append(sampleBuffer)
+                }
             }
         }
     }
 
     func appendAudio(sampleBuffer: CMSampleBuffer) {
         writerQueue.async { [weak self] in
-            guard let self, self.isBuffering else { return }
-            guard self.currentWriter?.status == .writing,
-                  let audioInput = self.audioInput,
-                  audioInput.isReadyForMoreMediaData else {
-                return
+            guard let self else { return }
+            if self.isBuffering,
+               self.currentWriter?.status == .writing,
+               let audioInput = self.audioInput,
+               audioInput.isReadyForMoreMediaData {
+                audioInput.append(sampleBuffer)
             }
-            audioInput.append(sampleBuffer)
+            if self.isRecordingFull,
+               self.fullRecordingStartedSession,
+               self.fullWriter?.status == .writing,
+               let fullAudioInput = self.fullAudioInput,
+               fullAudioInput.isReadyForMoreMediaData {
+                fullAudioInput.append(sampleBuffer)
+            }
         }
     }
 
@@ -243,6 +308,57 @@ final class CaptureRecorder: @unchecked Sendable {
             try? FileManager.default.removeItem(at: url)
         }
         completedSegments.removeAll()
+    }
+
+    private func setupFullRecordingWriter(width: Int, height: Int, startTime: CMTime) {
+        let moviesDir = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        let outputDir = moviesDir.appendingPathComponent("CastMetal", isDirectory: true)
+        try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        let url = outputDir.appendingPathComponent("CastMetal_Recording_\(Self.timestampString()).mp4")
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return }
+
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: max(16, width),
+            AVVideoHeightKey: max(16, height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 20_000_000,
+                AVVideoExpectedSourceFrameRateKey: 60
+            ]
+        ]
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        vIn.expectsMediaDataInRealTime = true
+
+        let audioSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 48_000,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 256_000
+        ]
+        let aIn = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+        aIn.expectsMediaDataInRealTime = true
+
+        if writer.canAdd(vIn) { writer.add(vIn) }
+        if writer.canAdd(aIn) { writer.add(aIn) }
+
+        guard writer.startWriting() else { return }
+        writer.startSession(atSourceTime: startTime)
+
+        fullWriter = writer
+        fullVideoInput = vIn
+        fullAudioInput = aIn
+        fullRecordingURL = url
+        fullRecordingStartedSession = true
+    }
+
+    private func resetFullRecordingState() {
+        fullWriter = nil
+        fullVideoInput = nil
+        fullAudioInput = nil
+        fullRecordingURL = nil
+        fullRecordingStartedSession = false
     }
 
     private static func timestampString() -> String {

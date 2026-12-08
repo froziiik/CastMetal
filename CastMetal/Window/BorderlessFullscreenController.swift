@@ -15,6 +15,9 @@ final class BorderlessFullscreenController {
     private var savedPresentationOptions: NSApplication.PresentationOptions = []
     private var savedCollectionBehavior: NSWindow.CollectionBehavior = []
     private var keyMonitor: Any?
+    private var windowObservers: [NSObjectProtocol] = []
+
+    var onOcclusionChange: ((Bool) -> Void)?
 
     func attach(window: NSWindow) {
         guard self.window !== window else { return }
@@ -27,6 +30,7 @@ final class BorderlessFullscreenController {
         window.styleMask.insert(.fullSizeContentView)
 
         installKeyMonitorIfNeeded()
+        observeWindowVisibility(window)
     }
 
     func bringWindowToFront() {
@@ -152,6 +156,32 @@ final class BorderlessFullscreenController {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+    }
+
+    private func observeWindowVisibility(_ window: NSWindow) {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+
+        let nc = NotificationCenter.default
+        let update: @Sendable (Notification) -> Void = { [weak self, weak window] _ in
+            Task { @MainActor [weak self, weak window] in
+                guard let self, let window else { return }
+                let occluded = window.isMiniaturized || !window.occlusionState.contains(.visible)
+                self.onOcclusionChange?(occluded)
+            }
+        }
+
+        windowObservers = [
+            nc.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main, using: update),
+            nc.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main, using: update),
+            nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main, using: update)
+        ]
     }
 
     private func installKeyMonitorIfNeeded() {

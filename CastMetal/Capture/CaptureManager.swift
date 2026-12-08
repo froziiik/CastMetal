@@ -52,6 +52,8 @@ final class CaptureManager {
     private static let audioOutputUIDKey = "com.castmetal.audioOutputUID.v1"
 
     private(set) var isRunning = false
+    private(set) var isRecording = false
+    private(set) var recordingElapsedSeconds = 0
     private(set) var activeFormatSummary = ""
     private(set) var telemetry = TelemetrySnapshot()
     private(set) var errorMessage: String?
@@ -60,6 +62,9 @@ final class CaptureManager {
     private(set) var microphonePermission: PermissionStatus = .unknown
 
     var autoLaunchOnUSBConnect = true
+    private var isAppFocused = true
+    private var isWindowOccluded = false
+    private var recordingTimerTask: Task<Void, Never>?
 
     var replayBufferEnabled = false {
         didSet {
@@ -69,15 +74,13 @@ final class CaptureManager {
 
     var isMuted = false {
         didSet {
-            audioEngine.gain = isMuted ? 0 : volume
+            updateEffectiveAudioGain()
         }
     }
 
     var volume: Float = 1.0 {
         didSet {
-            if !isMuted {
-                audioEngine.gain = volume
-            }
+            updateEffectiveAudioGain()
         }
     }
 
@@ -86,6 +89,8 @@ final class CaptureManager {
             renderer?.updateSettings(settings)
             audioEngine.delayMs = settings.audioDelayMs
             audioEngine.setEQPreset(settings.audioEQPreset)
+            updateEffectiveAudioGain()
+            updateEffectiveRenderPause()
         }
     }
 
@@ -221,6 +226,68 @@ final class CaptureManager {
     func toggleFrameGeneration() {
         settings.frameGenEnabled.toggle()
         showToast(settings.frameGenEnabled ? "Frame Generation On (2x)" : "Frame Generation Off")
+    }
+
+    func toggleSplitScreenComparison() {
+        settings.splitScreenComparison.toggle()
+        showToast(settings.splitScreenComparison ? "Before / After Split-Screen On" : "Split-Screen Off")
+    }
+
+    func toggleRecording() {
+        if isRecording {
+            isRecording = false
+            recordingTimerTask?.cancel()
+            recordingTimerTask = nil
+            showToast("Stopping recording…")
+            Task {
+                if let url = await recorder.stopFullRecording() {
+                    showToast("Saved \(url.lastPathComponent)")
+                } else {
+                    showToast("Recording stopped")
+                }
+                recordingElapsedSeconds = 0
+            }
+        } else {
+            guard isRunning else {
+                showToast("Start a capture signal before recording")
+                return
+            }
+            recorder.startFullRecording()
+            isRecording = true
+            recordingElapsedSeconds = 0
+            showToast("Recording started")
+            recordingTimerTask?.cancel()
+            recordingTimerTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, let self, self.isRecording else { break }
+                    self.recordingElapsedSeconds += 1
+                }
+            }
+        }
+    }
+
+    func sampleAudioMeterLevels() -> (left: Float, right: Float) {
+        audioEngine.ringBuffer.sampleMeterLevels()
+    }
+
+    func setAppFocused(_ focused: Bool) {
+        isAppFocused = focused
+        updateEffectiveAudioGain()
+    }
+
+    func setWindowOccludedOrMinimized(_ occluded: Bool) {
+        isWindowOccluded = occluded
+        updateEffectiveRenderPause()
+    }
+
+    private func updateEffectiveAudioGain() {
+        let shouldMute = isMuted || (settings.muteWhenUnfocused && !isAppFocused)
+        audioEngine.gain = shouldMute ? 0 : volume
+    }
+
+    private func updateEffectiveRenderPause() {
+        renderer?.setRenderingPaused(settings.pauseWhenMinimized && isWindowOccluded)
     }
 
     func applyProfile(_ id: UUID) {

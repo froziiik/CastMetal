@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Native macOS Settings window opened from the top bar (`MenuBarExtra` or `CastMetal ▸ Settings…` / `⌘,`).
 struct SettingsView: View {
@@ -188,6 +190,26 @@ struct SettingsView: View {
                     }
                 }
 
+                Picker("Rotation", selection: $captureManager.settings.rotation) {
+                    ForEach(RotationAngle.allCases) { angle in
+                        Text(angle.label).tag(angle)
+                    }
+                }
+
+                sliderRow(
+                    title: "Overscan Crop",
+                    valueText: "\(Int((captureManager.settings.overscanCrop * 100).rounded()))%",
+                    value: $captureManager.settings.overscanCrop,
+                    range: 0.0...0.15
+                )
+
+                sliderRow(
+                    title: "Zoom",
+                    valueText: String(format: "%.2fx", captureManager.settings.customZoom),
+                    value: $captureManager.settings.customZoom,
+                    range: 1.0...2.0
+                )
+
                 Toggle("MetalFX Spatial Upscaling", isOn: $captureManager.settings.metalFXUpscalingEnabled)
 
                 sliderRow(
@@ -198,6 +220,35 @@ struct SettingsView: View {
                 )
 
                 Toggle("8-Bit Gradient De-Banding", isOn: $captureManager.settings.debandingEnabled)
+                Toggle("Before / After Split-Screen (⌘\\)", isOn: $captureManager.settings.splitScreenComparison)
+            }
+
+            Section("Custom 3D LUT (.cube)") {
+                HStack {
+                    Text(captureManager.settings.lutPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "None")
+                        .foregroundStyle(captureManager.settings.lutPath == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                    Spacer()
+                    if captureManager.settings.lutPath != nil {
+                        Button("Clear") {
+                            captureManager.settings.lutPath = nil
+                        }
+                        .controlSize(.small)
+                    }
+                    Button("Load .cube…") {
+                        chooseCubeLUT()
+                    }
+                    .controlSize(.small)
+                }
+
+                if captureManager.settings.lutPath != nil {
+                    sliderRow(
+                        title: "LUT Intensity",
+                        valueText: "\(Int((captureManager.settings.lutIntensity * 100).rounded()))%",
+                        value: $captureManager.settings.lutIntensity,
+                        range: 0.0...1.0
+                    )
+                }
             }
 
             Section("Color & XDR Tone Mapping") {
@@ -303,6 +354,7 @@ struct SettingsView: View {
             Section("Capture & System") {
                 Toggle("30s Rolling Replay Buffer (⌘R)", isOn: $captureManager.replayBufferEnabled)
                 Toggle("Discord-Ready Export (< 10 MB)", isOn: $captureManager.settings.discordCompactReplay)
+                Toggle("Auto-Pause GPU When Minimized", isOn: $captureManager.settings.pauseWhenMinimized)
                 Toggle("Auto-Show on USB Capture Plug-in", isOn: $captureManager.autoLaunchOnUSBConnect)
             }
         }
@@ -341,6 +393,7 @@ struct SettingsView: View {
                 }
 
                 Toggle("Mute Audio (⇧⌘M)", isOn: $captureManager.isMuted)
+                Toggle("Mute When Unfocused", isOn: $captureManager.settings.muteWhenUnfocused)
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -352,6 +405,17 @@ struct SettingsView: View {
                     }
                     Slider(value: $captureManager.volume, in: 0...1)
                         .disabled(captureManager.isMuted)
+                }
+
+                TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { _ in
+                    let levels = captureManager.sampleAudioMeterLevels()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Live Stereo Peak")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        meterBar(label: "L", level: levels.left)
+                        meterBar(label: "R", level: levels.right)
+                    }
                 }
             }
 
@@ -453,6 +517,38 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Slider(value: value, in: range)
+        }
+    }
+
+    private func meterBar(label: String, level: Float) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 12)
+            Canvas { context, size in
+                let bg = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3)
+                context.fill(bg, with: .color(.secondary.opacity(0.2)))
+
+                let fillW = max(0, min(size.width, size.width * CGFloat(level)))
+                if fillW > 0 {
+                    let color: Color = level > 0.9 ? .red : (level > 0.7 ? .yellow : .green)
+                    let fg = Path(roundedRect: CGRect(x: 0, y: 0, width: fillW, height: size.height), cornerRadius: 3)
+                    context.fill(fg, with: .color(color))
+                }
+            }
+            .frame(height: 6)
+        }
+    }
+
+    private func chooseCubeLUT() {
+        let panel = NSOpenPanel()
+        panel.title = "Select 3D LUT (.cube)"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
+        if panel.runModal() == .OK, let url = panel.url {
+            captureManager.settings.lutPath = url.path
         }
     }
 }

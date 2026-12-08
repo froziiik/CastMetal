@@ -33,6 +33,11 @@ struct ContentView: View {
                     .transition(.opacity)
             }
 
+            // Draggable Before / After Split-Screen Comparison overlay (⌘\)
+            if captureManager.settings.splitScreenComparison && captureManager.isRunning {
+                splitScreenOverlay
+            }
+
             // Brief transient toast (screenshots, replays, hotkeys)
             if let toast = captureManager.toastMessage {
                 VStack {
@@ -59,12 +64,59 @@ struct ContentView: View {
             captureManager.onExternalCaptureConnected = { [weak fullscreenController] in
                 fullscreenController?.bringWindowToFront()
             }
+            fullscreenController.onOcclusionChange = { [weak captureManager] occluded in
+                captureManager?.setWindowOccludedOrMinimized(occluded)
+            }
             await captureManager.start()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            captureManager.setAppFocused(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            captureManager.setAppFocused(false)
         }
         .onDisappear {
             hideCursorTask?.cancel()
             fullscreenController.teardown()
             captureManager.stop()
+        }
+    }
+
+    // MARK: - Split-Screen Comparison Overlay
+
+    private var splitScreenOverlay: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                let fraction = Float(value.location.x / max(1, proxy.size.width))
+                                captureManager.settings.splitScreenPosition = min(0.95, max(0.05, fraction))
+                            }
+                    )
+
+                VStack {
+                    HStack {
+                        Text("RAW HDMI")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                        Spacer()
+                        Text("ENHANCED")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, fullscreenController.isFullscreen ? 20 : 32)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+            }
         }
     }
 

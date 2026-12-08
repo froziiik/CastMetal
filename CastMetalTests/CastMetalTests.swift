@@ -119,6 +119,33 @@ final class CastMetalTests: XCTestCase {
         XCTAssertFalse(FrameGenerator.isLetterboxedCutscene(topBarLuma: 0.0, bottomBarLuma: 0.0, centerLuma: 0.01))
     }
 
+    func testCubeLUTParsing() {
+        let sampleCube = """
+        TITLE "Identity 2x2x2"
+        LUT_3D_SIZE 2
+        0.0 0.0 0.0
+        1.0 0.0 0.0
+        0.0 1.0 0.0
+        1.0 1.0 0.0
+        0.0 0.0 1.0
+        1.0 0.0 1.0
+        0.0 1.0 1.0
+        1.0 1.0 1.0
+        """
+        let parsed = LUTLoader.parseCube(contents: sampleCube)
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.dimension, 2)
+        XCTAssertEqual(parsed?.rgbaData.count, 32)
+    }
+
+    @MainActor
+    func testUpdateCheckerVersionComparison() {
+        XCTAssertTrue(UpdateChecker.isNewer(remote: "v1.1.0", current: "1.0.1"))
+        XCTAssertTrue(UpdateChecker.isNewer(remote: "2.0.0", current: "1.9.9"))
+        XCTAssertFalse(UpdateChecker.isNewer(remote: "v1.1.0", current: "1.1.0"))
+        XCTAssertFalse(UpdateChecker.isNewer(remote: "1.0.1", current: "1.1.0"))
+    }
+
     @MainActor
     func testDeviceBlacklistStorePersistenceAndRestore() {
         let suiteName = "com.castmetal.tests.blacklist.\(UUID().uuidString)"

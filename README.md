@@ -31,9 +31,10 @@ CastMetal turns your MacBook or Apple Silicon Mac into a dedicated, distraction-
 - **Zero-Copy GPU Rendering:** Wraps `CVPixelBuffer`s directly into Metal textures via `CVMetalTextureCache` (`BGRA` & bi-planar `YCbCr` BT.709/BT.601) onto a `CAMetalLayer`.
 - **MetalFX Spatial Upscaling:** Edge-aware `MTLFXSpatialScaler` upscaling for razor-sharp console feeds on Retina displays.
 - **Perceptual SDR → XDR Highlight Boost:** Uses `rgba16Float` / `extendedSRGB` EDR headroom to push neon signs, headlights, sunsets, and explosions into XDR brightness without washing out shadows.
-- **CAS Sharpening & 8-Bit De-Banding:** Zero-ringing Contrast-Adaptive Sharpening for soft TAA/dynamic-resolution games, plus gradient de-banding for clean night skies.
+- **CAS Sharpening, 8-Bit De-Banding & 3D LUTs (`.cube`):** Zero-ringing Contrast-Adaptive Sharpening for soft TAA/dynamic-resolution games, gradient de-banding for clean night skies, and custom GPU `.cube` 3D LUT color grading.
+- **Live Before / After Split-Screen (`⌘\`):** Drag a vertical wipe directly across the live video feed to compare raw HDMI against your active shaders.
 - **HDMI RGB Range & Retro CRT:** Toggle RGB Limited (`16–235`) vs Full (`0–255`), contrast, vibrance, or enable an optional **Retro CRT** shader (scanlines, aperture grille, subtle curvature).
-- **Notch-Aware Aspect Modes:** Switch between `16:9 Fit`, `Fill Below Notch`, and `Full Fill`.
+- **Framing, Overscan & TATE Mode:** Switch between `16:9 Fit`, `Fill Below Notch`, and `Full Fill`, trim console overscan borders, zoom, or rotate `90° / 180° / 270°` for vertical arcade games.
 
 ### 2x Motion-Compensated Frame Generation
 - **30 → 60 FPS & 60 → 120 FPS (`⌘G`):** GPU optical-flow estimation and bidirectional occlusion-aware warp synthesis at `t - 0.5`, plus an optional macOS 26+ `MTLFXFrameInterpolator` backend.
@@ -43,13 +44,13 @@ CastMetal turns your MacBook or Apple Silicon Mac into a dedicated, distraction-
 ### Headphone Audio & Lip-Sync
 - **Dedicated Audio Output Routing:** Route console audio directly to wired/Bluetooth headphones, AirPods, or USB DACs independently of macOS system sound, with automatic `AVAudioEngine` hot-plug recovery.
 - **Lip-Sync Ring-Buffer Delay:** Lock-free stereo Float32 ring buffer with a live **0 – 250 ms** delay offset slider.
-- **Headphone EQ & Night Mode:** Built-in `AVAudioUnitEQ` + Dynamics Processor with **Flat**, **Night Mode** (tames explosions while keeping dialogue clear), **Cinema Bass**, and **Dialogue Clarity** presets.
+- **Headphone EQ, Night Mode & Live Peak Meter:** Built-in `AVAudioUnitEQ` + Dynamics Processor with **Flat**, **Night Mode**, **Cinema Bass**, and **Dialogue Clarity** presets, plus a live stereo L/R peak meter and **Mute When Unfocused**.
 
 ### Borderless Monitor & Sharing
 - **Pure Borderless Viewer:** Unobstructed video canvas controlled from the top-bar menu (`MenuBarExtra`) and native macOS **Settings (`⌘,`)**.
 - **Display & Comfort:** Instant **Borderless Fullscreen** (`⌘F` / double-click / `Esc`) with auto-hiding cursor, **Picture-in-Picture** (`⌘P`), and `IOPMAssertion` display-sleep prevention while streaming.
 - **Customizable Info / FPS HUD (`⌘I`):** Toggle individual metrics (FPS, resolution, latency, GPU time, frame-time sparkline) and choose any corner.
-- **Screenshots, Replays & Profiles:** Save lossless PNGs (`⌘S`), copy directly to clipboard (`⇧⌘C`), save 30s MP4 replays (`⌘R`) or Discord-ready `< 10 MB` clips, and switch per-game profiles (`⌘1`–`⌘3`).
+- **Recording, Replays, Screenshots & Updates:** Record full-length HEVC/MP4 sessions (`⇧⌘R`), save 30s MP4 replays (`⌘R`) or Discord-ready `< 10 MB` clips, save lossless PNGs (`⌘S`) or copy to clipboard (`⇧⌘C`), switch per-game profiles (`⌘1`–`⌘3`), and check for GitHub updates directly from the menu bar.
 
 ## Pipeline
 
@@ -75,6 +76,8 @@ flowchart LR
 | `⌘P` | Toggle Picture-in-Picture Mode |
 | `⌘I` | Toggle Customizable FPS & Info HUD |
 | `⌘G` | Toggle 2x Frame Generation |
+| `⌘\` | Toggle Live Before / After Split-Screen |
+| `⇧⌘R` | Start / Stop Full-Length Gameplay Recording (MP4) |
 | `⌘S` | Save Lossless PNG Screenshot (`~/Pictures/CastMetal/`) |
 | `⇧⌘C` | Copy Screenshot to Clipboard |
 | `⌘R` | Save 30s Replay Clip (`~/Movies/CastMetal/`) |
@@ -83,7 +86,7 @@ flowchart LR
 
 ## Installation
 
-1. Download **CastMetal-1.0.1-macOS.dmg** (or `.zip`) from the [Releases](https://github.com/froziiik/CastMetal/releases/latest) page.
+1. Download **CastMetal-1.1.0-macOS.dmg** (or `.zip`) from the [Releases](https://github.com/froziiik/CastMetal/releases/latest) page.
 2. Drag `CastMetal.app` into `/Applications`.
 3. Because builds are ad-hoc signed, if macOS Gatekeeper blocks the first launch, run:
    ```bash

@@ -9,8 +9,11 @@
 /* Begin PBXBuildFile section */
 		220B81C85A23B7B263E24A88 /* FrameGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CAD26DEA4220318710C0740 /* FrameGenerator.swift */; };
 		32127769D5C7B01C18573BC8 /* CastMetalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26ED1F516B0A6D75BAA0182 /* CastMetalTests.swift */; };
+		40BDFFBC2671DE0D7E96D9BD /* LUTLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 873B41BA908A5F05A28048B1 /* LUTLoader.swift */; };
 		697A4F0B421E0C5DBE45C7B6 /* MetalVideoRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4705D65D80C9C3DF87BF3CFE /* MetalVideoRenderer.swift */; };
+		725ACA4FB42E688FA12DABCB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 91FEE00DEB387BC6B007F7EA /* Assets.xcassets */; };
 		75412C8FDC99B5C71DAF6397 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3F977C7200A70B0A52CC9A5 /* ContentView.swift */; };
+		824DA22CFDEEEF1A5A131355 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 005255A5D7A612BAEE856202 /* UpdateChecker.swift */; };
 		85AC08545BBAFDE4ED0EAA10 /* DeviceBlacklistStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53E726E3DB2CDD2061901B51 /* DeviceBlacklistStore.swift */; };
 		894136FF7760891E0424F630 /* SettingsPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E8486F32CB7E18D7577733F /* SettingsPopoverView.swift */; };
 		8E62233C7A34D481B993D5AA /* CastMetal.icon in Resources */ = {isa = PBXBuildFile; fileRef = 89DCAEED2859FEC1966C5847 /* CastMetal.icon */; };
@@ -37,6 +40,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		005255A5D7A612BAEE856202 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		0E8486F32CB7E18D7577733F /* SettingsPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPopoverView.swift; sourceTree = "<group>"; };
 		1B67CD1102DF4140CB765707 /* CastMetal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CastMetal.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1CAD26DEA4220318710C0740 /* FrameGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameGenerator.swift; sourceTree = "<group>"; };
@@ -46,7 +50,9 @@
 		4E5E999D7418CB0D543A36B1 /* MetalVideoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalVideoView.swift; sourceTree = "<group>"; };
 		53E726E3DB2CDD2061901B51 /* DeviceBlacklistStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceBlacklistStore.swift; sourceTree = "<group>"; };
 		8408A4A22DDD4A6686E94D4E /* RenderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderSettings.swift; sourceTree = "<group>"; };
+		873B41BA908A5F05A28048B1 /* LUTLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LUTLoader.swift; sourceTree = "<group>"; };
 		89DCAEED2859FEC1966C5847 /* CastMetal.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = CastMetal.icon; sourceTree = "<group>"; };
+		91FEE00DEB387BC6B007F7EA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		937FB002490CB8915F625905 /* CaptureManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureManager.swift; sourceTree = "<group>"; };
 		A235D7E27E981A78B9972D0D /* PowerAssertionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerAssertionManager.swift; sourceTree = "<group>"; };
 		A3F977C7200A70B0A52CC9A5 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -89,6 +95,7 @@
 		4E60B752B0A22122166365CE /* CastMetal */ = {
 			isa = PBXGroup;
 			children = (
+				91FEE00DEB387BC6B007F7EA /* Assets.xcassets */,
 				89DCAEED2859FEC1966C5847 /* CastMetal.icon */,
 				AFCEB5299E3FACDF32BAE86E /* CastMetalApp.swift */,
 				106AD1D717AA92F42674047A /* Audio */,
@@ -114,6 +121,7 @@
 			isa = PBXGroup;
 			children = (
 				1CAD26DEA4220318710C0740 /* FrameGenerator.swift */,
+				873B41BA908A5F05A28048B1 /* LUTLoader.swift */,
 				4705D65D80C9C3DF87BF3CFE /* MetalVideoRenderer.swift */,
 				4E5E999D7418CB0D543A36B1 /* MetalVideoView.swift */,
 			);
@@ -134,6 +142,7 @@
 			isa = PBXGroup;
 			children = (
 				A235D7E27E981A78B9972D0D /* PowerAssertionManager.swift */,
+				005255A5D7A612BAEE856202 /* UpdateChecker.swift */,
 			);
 			path = System;
 			sourceTree = "<group>";
@@ -247,6 +256,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				725ACA4FB42E688FA12DABCB /* Assets.xcassets in Resources */,
 				8E62233C7A34D481B993D5AA /* CastMetal.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -266,6 +276,7 @@
 				B60210D7842192879BAB7266 /* DelayedAudioEngine.swift in Sources */,
 				85AC08545BBAFDE4ED0EAA10 /* DeviceBlacklistStore.swift in Sources */,
 				220B81C85A23B7B263E24A88 /* FrameGenerator.swift in Sources */,
+				40BDFFBC2671DE0D7E96D9BD /* LUTLoader.swift in Sources */,
 				697A4F0B421E0C5DBE45C7B6 /* MetalVideoRenderer.swift in Sources */,
 				A83F72B42F7DF045A0A278CD /* MetalVideoView.swift in Sources */,
 				B6702A8710BCDAFB0F102001 /* PowerAssertionManager.swift in Sources */,
@@ -273,6 +284,7 @@
 				9B4F0A81EAB3C9524DA20ACE /* RenderSettings.swift in Sources */,
 				894136FF7760891E0424F630 /* SettingsPopoverView.swift in Sources */,
 				DB16D013C2644746C28A31BC /* TelemetryHUDView.swift in Sources */,
+				824DA22CFDEEEF1A5A131355 /* UpdateChecker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -370,7 +382,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -391,7 +403,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.1;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -478,7 +490,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -493,7 +505,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.1;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = CastMetal;

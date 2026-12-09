@@ -196,4 +196,34 @@ final class CastMetalTests: XCTestCase {
         XCTAssertNotNil(fgLib.makeFunction(name: "reduceMotionAndLetterbox"))
         XCTAssertNotNil(fgLib.makeFunction(name: "synthesizeIntermediateFrame"))
     }
+
+    func testMetalFXFrameGeneratorExecutesWithoutHanging() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let fg = FrameGenerator(device: device) else {
+            throw XCTSkip("No Metal GPU available")
+        }
+
+        var settings = RenderSettings()
+        settings.frameGenEnabled = true
+        settings.frameGenBackend = .metalFX
+        settings.staticSceneThreshold = 0.0 // Force synthesis even on uniform frames
+
+        // Frame 1 (populates history)
+        _ = fg.prepareCurrentFrameTarget(width: 640, height: 360, pixelFormat: .bgra8Unorm)
+        guard let cmd1 = queue.makeCommandBuffer() else { XCTFail(); return }
+        _ = fg.encodeSynthesis(commandBuffer: cmd1, settings: settings)
+        cmd1.commit()
+        cmd1.waitUntilCompleted()
+        XCTAssertEqual(cmd1.status, .completed)
+
+        // Frame 2 (triggers MTLFXFrameInterpolator synthesis)
+        _ = fg.prepareCurrentFrameTarget(width: 640, height: 360, pixelFormat: .bgra8Unorm)
+        guard let cmd2 = queue.makeCommandBuffer() else { XCTFail(); return }
+        let result = fg.encodeSynthesis(commandBuffer: cmd2, settings: settings)
+        cmd2.commit()
+        cmd2.waitUntilCompleted()
+        XCTAssertEqual(cmd2.status, .completed, "MetalFX command buffer failed: \(String(describing: cmd2.error))")
+        XCTAssertNotNil(result.texture)
+    }
 }

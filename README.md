@@ -86,7 +86,7 @@ flowchart LR
 
 ## Installation
 
-1. Download **CastMetal-1.1.0-macOS.dmg** (or `.zip`) from the [Releases](https://github.com/froziiik/CastMetal/releases/latest) page.
+1. Download **CastMetal-1.1.1-macOS.dmg** (or `.zip`) from the [Releases](https://github.com/froziiik/CastMetal/releases/latest) page.
 2. Drag `CastMetal.app` into `/Applications`.
 3. Because builds are ad-hoc signed, if macOS Gatekeeper blocks the first launch, run:
    ```bash

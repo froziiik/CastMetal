@@ -441,6 +441,10 @@ final class CaptureManager {
     func reconfigureSession() {
         guard cameraPermission == .authorized else { return }
         let videoID = selectedVideoDeviceID
+        let isBuiltInCamera = videoID.flatMap { id in
+            allVideoDevices.first(where: { $0.id == id }).map { !$0.isExternal }
+        } ?? false
+        renderer?.setSourceIsBuiltInCamera(isBuiltInCamera)
         let audioID = (microphonePermission == .authorized) ? selectedAudioDeviceID : nil
         pipeline.configureAndStart(videoDeviceID: videoID, audioDeviceID: audioID)
     }

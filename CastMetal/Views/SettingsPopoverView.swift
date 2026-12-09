@@ -196,6 +196,12 @@ struct SettingsView: View {
                     }
                 }
 
+                Picker("Mirror Video", selection: $captureManager.settings.mirrorMode) {
+                    ForEach(MirrorMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+
                 sliderRow(
                     title: "Overscan Crop",
                     valueText: "\(Int((captureManager.settings.overscanCrop * 100).rounded()))%",

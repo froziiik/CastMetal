@@ -27,7 +27,7 @@ private struct AspectUniforms {
     var crop: Float
     var zoom: Float
     var rotationIndex: Int32
-    var padding: Int32 = 0
+    var mirrorHorizontal: Float
 }
 
 private struct ColorGradingUniforms {
@@ -90,6 +90,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
 
     private var latestSourceTexture: MTLTexture?
     private let pausedLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private let builtInCameraLock = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     private struct LayerBox: @unchecked Sendable {
         weak var layer: CAMetalLayer?
@@ -152,7 +153,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
         float crop;
         float zoom;
         int rotationIndex;
-        int padding;
+        float mirrorHorizontal;
     };
 
     struct ColorGradingUniforms {
@@ -232,6 +233,11 @@ final class MetalVideoRenderer: @unchecked Sendable {
         // Apply overscan crop & custom zoom around center
         float span = max(0.2, (1.0 - 2.0 * aspect.crop) / max(1.0, aspect.zoom));
         uv = (uv - 0.5) * span + 0.5;
+
+        // Horizontal mirror (auto-enabled for FaceTime / built-in cameras)
+        if (aspect.mirrorHorizontal > 0.5) {
+            uv.x = 1.0 - uv.x;
+        }
 
         VertexOut out;
         out.position = float4(pos, 0.0, 1.0);
@@ -469,6 +475,10 @@ final class MetalVideoRenderer: @unchecked Sendable {
         pausedLock.withLock { $0 = paused }
     }
 
+    func setSourceIsBuiltInCamera(_ isBuiltIn: Bool) {
+        builtInCameraLock.withLock { $0 = isBuiltIn }
+    }
+
     func updateSettings(_ newSettings: RenderSettings) {
         let previous = settingsLock.withLock { current -> RenderSettings in
             let old = current
@@ -507,6 +517,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
             } else {
                 layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
             }
+            layer.maximumDrawableCount = settings.frameGenEnabled ? 3 : 2
             layer.displaySyncEnabled = settings.frameGenEnabled || settings.targetRefreshRate != .auto
         }
     }
@@ -916,6 +927,14 @@ final class MetalVideoRenderer: @unchecked Sendable {
         let effectiveWidth = settings.rotation.swapsDimensions ? Float(source.height) : Float(source.width)
         let effectiveHeight = settings.rotation.swapsDimensions ? Float(source.width) : Float(source.height)
 
+        let isBuiltInCamera = builtInCameraLock.withLock { $0 }
+        let shouldMirror: Bool
+        switch settings.mirrorMode {
+        case .auto: shouldMirror = isBuiltInCamera
+        case .on:   shouldMirror = true
+        case .off:  shouldMirror = false
+        }
+
         var aspectUniforms = Self.aspectTransform(
             mode: settings.aspectMode,
             videoWidth: effectiveWidth,
@@ -925,7 +944,8 @@ final class MetalVideoRenderer: @unchecked Sendable {
             topNotchFraction: topNotchFraction,
             crop: settings.overscanCrop,
             zoom: settings.customZoom,
-            rotation: settings.rotation
+            rotation: settings.rotation,
+            mirrorHorizontal: shouldMirror
         )
 
         let activeLUT = lutLock.withLock { $0 }.texture
@@ -1072,24 +1092,26 @@ final class MetalVideoRenderer: @unchecked Sendable {
         topNotchFraction: Float,
         crop: Float,
         zoom: Float,
-        rotation: RotationAngle
+        rotation: RotationAngle,
+        mirrorHorizontal: Bool
     ) -> AspectUniforms {
         let videoAspect = videoWidth / max(1, videoHeight)
         let drawableAspect = drawableWidth / max(1, drawableHeight)
         let rotIdx: Int32 = Int32(rotation.rawValue / 90)
+        let mirror: Float = mirrorHorizontal ? 1.0 : 0.0
 
         switch mode {
         case .fit:
             let scale: SIMD2<Float> = videoAspect > drawableAspect
                 ? SIMD2<Float>(1.0, drawableAspect / videoAspect)
                 : SIMD2<Float>(videoAspect / drawableAspect, 1.0)
-            return AspectUniforms(scale: scale, offset: .zero, crop: crop, zoom: zoom, rotationIndex: rotIdx)
+            return AspectUniforms(scale: scale, offset: .zero, crop: crop, zoom: zoom, rotationIndex: rotIdx, mirrorHorizontal: mirror)
 
         case .fullFill:
             let scale: SIMD2<Float> = videoAspect > drawableAspect
                 ? SIMD2<Float>(videoAspect / drawableAspect, 1.0)
                 : SIMD2<Float>(1.0, drawableAspect / videoAspect)
-            return AspectUniforms(scale: scale, offset: .zero, crop: crop, zoom: zoom, rotationIndex: rotIdx)
+            return AspectUniforms(scale: scale, offset: .zero, crop: crop, zoom: zoom, rotationIndex: rotIdx, mirrorHorizontal: mirror)
 
         case .fillBelowNotch:
             let usableHeightFraction = max(0.5, 1.0 - topNotchFraction)
@@ -1098,7 +1120,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
             let scale: SIMD2<Float> = videoAspect > usableAspect
                 ? SIMD2<Float>(videoAspect / usableAspect, usableHeightFraction)
                 : SIMD2<Float>(1.0, (usableAspect / videoAspect) * usableHeightFraction)
-            return AspectUniforms(scale: scale, offset: SIMD2<Float>(0, yOffset), crop: crop, zoom: zoom, rotationIndex: rotIdx)
+            return AspectUniforms(scale: scale, offset: SIMD2<Float>(0, yOffset), crop: crop, zoom: zoom, rotationIndex: rotIdx, mirrorHorizontal: mirror)
         }
     }
 }

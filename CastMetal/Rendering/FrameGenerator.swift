@@ -35,6 +35,7 @@ final class FrameGenerator: @unchecked Sendable {
     private var analysisSummaryBuffer: MTLBuffer?
 
     private var metalFXInterpolatorBox: AnyObject?
+    private var metalFXNeedsHistoryReset = true
     private var flatDepthTexture: MTLTexture?
 
     private var configuredWidth: Int = 0
@@ -247,6 +248,7 @@ final class FrameGenerator: @unchecked Sendable {
 
     func resetHistory() {
         hasPreviousFrame = false
+        metalFXNeedsHistoryReset = true
         lastMeanMotion = 0
     }
 
@@ -374,6 +376,7 @@ final class FrameGenerator: @unchecked Sendable {
                 desc.outputWidth = outTex.width
                 desc.outputHeight = outTex.height
                 metalFXInterpolatorBox = desc.makeFrameInterpolator(device: device)
+                metalFXNeedsHistoryReset = true
             }
 
             guard let interpolator = metalFXInterpolatorBox as? MTLFXFrameInterpolator,
@@ -389,7 +392,13 @@ final class FrameGenerator: @unchecked Sendable {
             interpolator.motionVectorScaleX = Float(outTex.width)
             interpolator.motionVectorScaleY = Float(outTex.height)
             interpolator.deltaTime = 1.0 / 60.0
-            interpolator.shouldResetHistory = false
+            interpolator.nearPlane = 0.1
+            interpolator.farPlane = 1000.0
+            interpolator.fieldOfView = 60.0
+            interpolator.aspectRatio = Float(outTex.width) / Float(max(1, outTex.height))
+            interpolator.isDepthReversed = false
+            interpolator.shouldResetHistory = metalFXNeedsHistoryReset
+            metalFXNeedsHistoryReset = false
             interpolator.encode(commandBuffer: commandBuffer)
             return true
         }
@@ -402,6 +411,7 @@ final class FrameGenerator: @unchecked Sendable {
         configuredPixelFormat = pixelFormat
         hasPreviousFrame = false
         metalFXInterpolatorBox = nil
+        metalFXNeedsHistoryReset = true
 
         let colorDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: pixelFormat,

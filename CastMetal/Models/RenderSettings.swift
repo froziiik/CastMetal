@@ -76,6 +76,14 @@ enum AudioEQPreset: String, Codable, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+enum MirrorMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto = "Auto (Cameras Only)"
+    case on = "Always Mirror"
+    case off = "Off"
+
+    var id: String { rawValue }
+}
+
 /// Complete, Codable rendering and audio sync configuration shared by
 /// the Metal pipeline, audio engine, UI controls, and per-game profiles.
 struct RenderSettings: Codable, Equatable, Sendable {
@@ -97,6 +105,7 @@ struct RenderSettings: Codable, Equatable, Sendable {
     var overscanCrop: Float = 0.0      // 0.0 ... 0.15
     var customZoom: Float = 1.0        // 1.0 ... 2.0
     var rotation: RotationAngle = .deg0
+    var mirrorMode: MirrorMode = .auto
 
     // Before / After Live Comparison (⌘\)
     var splitScreenComparison: Bool = false
@@ -146,6 +155,7 @@ struct RenderSettings: Codable, Equatable, Sendable {
         overscanCrop = try c.decodeIfPresent(Float.self, forKey: .overscanCrop) ?? 0.0
         customZoom = try c.decodeIfPresent(Float.self, forKey: .customZoom) ?? 1.0
         rotation = try c.decodeIfPresent(RotationAngle.self, forKey: .rotation) ?? .deg0
+        mirrorMode = try c.decodeIfPresent(MirrorMode.self, forKey: .mirrorMode) ?? .auto
         splitScreenComparison = try c.decodeIfPresent(Bool.self, forKey: .splitScreenComparison) ?? false
         splitScreenPosition = try c.decodeIfPresent(Float.self, forKey: .splitScreenPosition) ?? 0.5
         crtEnabled = try c.decodeIfPresent(Bool.self, forKey: .crtEnabled) ?? false

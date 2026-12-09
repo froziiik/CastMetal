@@ -139,71 +139,59 @@ struct CastMetalApp: App {
             )
         }
 
-        // Top Bar Menu (MenuBarExtra) — primary control hub for borderless viewer
+        // Top Bar Menu (MenuBarExtra) — compact control hub for borderless viewer
         MenuBarExtra {
-            Text(captureManager.isRunning ? "Streaming: \(captureManager.activeFormatSummary)" : "CastMetal Idle")
+            Text(captureManager.isRunning ? captureManager.activeFormatSummary : "CastMetal Idle")
                 .font(.caption)
 
-            Divider()
+            Button("Show Viewer") {
+                fullscreenController.bringWindowToFront()
+            }
 
             SettingsLink {
                 Text("Settings…")
             }
             .keyboardShortcut(",", modifiers: .command)
 
-            Button("Show Viewer Window") {
-                fullscreenController.bringWindowToFront()
-            }
-
             Divider()
 
-            Toggle("Info HUD (⌘I)", isOn: $hudSettings.isVisible)
-            Toggle("FPS Counter", isOn: $hudSettings.showFPS)
-                .disabled(!hudSettings.isVisible)
+            Toggle("Info HUD", isOn: $hudSettings.isVisible)
+            Toggle("2x Frame Generation", isOn: $captureManager.settings.frameGenEnabled)
 
-            Divider()
-
-            Button(fullscreenController.isFullscreen ? "Exit Borderless Fullscreen" : "Borderless Fullscreen") {
-                fullscreenController.toggle()
+            Menu("View") {
+                Button(fullscreenController.isFullscreen ? "Exit Borderless Fullscreen" : "Borderless Fullscreen") {
+                    fullscreenController.toggle()
+                }
+                Button(fullscreenController.isPiPMode ? "Exit Picture-in-Picture" : "Picture-in-Picture") {
+                    fullscreenController.togglePiP()
+                }
+                Toggle("Before / After Split-Screen", isOn: $captureManager.settings.splitScreenComparison)
+                Divider()
+                Toggle("FPS Counter", isOn: $hudSettings.showFPS)
+                    .disabled(!hudSettings.isVisible)
             }
 
-            Button(fullscreenController.isPiPMode ? "Exit Picture-in-Picture" : "Picture-in-Picture") {
-                fullscreenController.togglePiP()
+            Menu(captureManager.isRecording
+                 ? "Capture (● \(formatDuration(captureManager.recordingElapsedSeconds)))"
+                 : "Capture") {
+                Button(captureManager.isRecording ? "Stop Recording" : "Start Recording (MP4)") {
+                    captureManager.toggleRecording()
+                }
+                Divider()
+                Button("Save Screenshot (PNG)") {
+                    captureManager.captureScreenshot()
+                }
+                Button("Copy Screenshot") {
+                    captureManager.copyScreenshotToClipboard()
+                }
+                Divider()
+                Button("Save 30s Replay (MP4)") {
+                    captureManager.saveReplayClip()
+                }
+                Button("Export Discord Clip (< 10 MB)") {
+                    captureManager.saveReplayClip(discordCompact: true)
+                }
             }
-
-            Button(captureManager.settings.frameGenEnabled ? "Frame Generation: On (2x)" : "Frame Generation: Off") {
-                captureManager.toggleFrameGeneration()
-            }
-
-            Button(captureManager.settings.splitScreenComparison ? "Split-Screen: On" : "Before / After Split-Screen") {
-                captureManager.toggleSplitScreenComparison()
-            }
-
-            Divider()
-
-            Button(captureManager.isRecording
-                   ? "● Stop Recording (\(formatDuration(captureManager.recordingElapsedSeconds)))"
-                   : "Start Recording (MP4)") {
-                captureManager.toggleRecording()
-            }
-
-            Button("Save Screenshot (PNG)") {
-                captureManager.captureScreenshot()
-            }
-
-            Button("Copy Screenshot to Clipboard") {
-                captureManager.copyScreenshotToClipboard()
-            }
-
-            Button("Save 30s Replay (MP4)") {
-                captureManager.saveReplayClip()
-            }
-
-            Button("Export Discord Clip (< 10 MB)") {
-                captureManager.saveReplayClip(discordCompact: true)
-            }
-
-            Divider()
 
             Menu("Profiles") {
                 ForEach(captureManager.profileStore.profiles) { profile in

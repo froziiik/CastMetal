@@ -122,6 +122,96 @@ final class CastMetalTests: XCTestCase {
         XCTAssertFalse(FrameGenerator.isStaticScene(meanMotion: active, threshold: 0.0003))
     }
 
+    func testFrameGenerationTargetRespectsDisplayAndRefreshLock() throws {
+        XCTAssertEqual(FrameGenTarget.triple.outputRate(inputRate: 30, displayRate: 360, refreshLock: .auto), 90)
+        XCTAssertEqual(FrameGenTarget.quadruple.outputRate(inputRate: 60, displayRate: 360, refreshLock: .auto), 240)
+        XCTAssertEqual(FrameGenTarget.quadruple.outputRate(inputRate: 60, displayRate: 144, refreshLock: .auto), 144)
+        XCTAssertEqual(FrameGenTarget.adaptive.outputRate(inputRate: 60, displayRate: 360, refreshLock: .hz160), 160)
+        XCTAssertEqual(FrameGenTarget.adaptive.outputRate(inputRate: 60, displayRate: 480, refreshLock: .auto), 360)
+
+        let oldProfile = Data(#"{"targetRefreshRate":120,"frameGenEnabled":true}"#.utf8)
+        var settings = try JSONDecoder().decode(RenderSettings.self, from: oldProfile)
+        XCTAssertEqual(settings.frameGenTarget, .double)
+        XCTAssertEqual(settings.targetRefreshRate, .hz120)
+        settings.frameGenTarget = .adaptive
+        settings.targetRefreshRate = .hz360
+        let encoded = try JSONEncoder().encode(settings)
+        XCTAssertEqual(try JSONDecoder().decode(RenderSettings.self, from: encoded), settings)
+    }
+
+    func testFramePacingUsesOnePhasePerScheduledDisplaySlot() throws {
+        var pacing = FramePacing()
+        let start = 1.0 / 30
+        XCTAssertFalse(pacing.recordArrival(at: 0))
+        XCTAssertTrue(pacing.recordArrival(at: start))
+
+        for tick in 0..<12 {
+            let phase = pacing.phase(at: start + Double(tick) / 360, outputRate: 120, displayRate: 360, interpolates: true)
+            if tick.isMultiple(of: 3) {
+                XCTAssertEqual(try XCTUnwrap(phase), Float(tick / 3 + 1) / 4, accuracy: 0.0001)
+            } else {
+                XCTAssertNil(phase)
+            }
+        }
+
+        XCTAssertFalse(pacing.recordArrival(at: 1))
+        XCTAssertEqual(pacing.phase(at: 1, outputRate: 120, displayRate: 360, interpolates: false), 1)
+    }
+
+    func testFractionalDisplayCadenceHitsAverageTarget() {
+        var pacing = FramePacing()
+        var presented = 0
+        for tick in 0..<144 {
+            if pacing.phase(at: Double(tick) / 144, outputRate: 90, displayRate: 144, interpolates: false) != nil {
+                presented += 1
+            }
+        }
+        XCTAssertEqual(presented, 90)
+    }
+
+    func testMetalWarpUsesRequestedPhaseAndFallsBackOnCuts() throws {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let generator = FrameGenerator(device: device) else {
+            throw XCTSkip("No Metal GPU available")
+        }
+
+        let region = MTLRegionMake2D(0, 0, 1, 1)
+        let color = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
+        color.storageMode = .shared
+        color.usage = [.shaderRead, .shaderWrite]
+        let flow = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: 1, height: 1, mipmapped: false)
+        flow.storageMode = .shared
+        flow.usage = .shaderRead
+        let pair = try FrameGenerator.PreparedPair(
+            previous: XCTUnwrap(device.makeTexture(descriptor: color)),
+            current: XCTUnwrap(device.makeTexture(descriptor: color)),
+            flow: XCTUnwrap(device.makeTexture(descriptor: flow)),
+            output: XCTUnwrap(device.makeTexture(descriptor: color))
+        )
+        pair.flow.replace(region: region, mipmapLevel: 0, withBytes: [UInt32(0)], bytesPerRow: 4)
+        pair.previous.replace(region: region, mipmapLevel: 0, withBytes: [UInt8(0), 0, 0, 255], bytesPerRow: 4)
+
+        func warp(current: UInt8, phase: Float) throws -> UInt8 {
+            pair.current.replace(region: region, mipmapLevel: 0, withBytes: [current, current, current, 255], bytesPerRow: 4)
+            let commandBuffer = try XCTUnwrap(queue.makeCommandBuffer())
+            XCTAssertNotNil(generator.encodeWarp(
+                commandBuffer: commandBuffer, pair: pair, settings: RenderSettings(), phase: phase, highRate: true
+            ))
+            commandBuffer.commit()
+            commandBuffer.waitUntilCompleted()
+            XCTAssertEqual(commandBuffer.status, .completed)
+            var pixel = [UInt8](repeating: 0, count: 4)
+            pair.output.getBytes(&pixel, bytesPerRow: 4, from: region, mipmapLevel: 0)
+            return pixel[0]
+        }
+
+        XCTAssertEqual(try warp(current: 16, phase: 0.25), 4)
+        XCTAssertEqual(try warp(current: 16, phase: 0.75), 12)
+        XCTAssertEqual(try warp(current: 255, phase: 0.25), 0)
+        XCTAssertEqual(try warp(current: 255, phase: 0.75), 255)
+    }
+
     func testLetterboxCutsceneDetection() {
         XCTAssertTrue(FrameGenerator.isLetterboxedCutscene(topBarLuma: 0.01, bottomBarLuma: 0.01, centerLuma: 0.35))
         XCTAssertFalse(FrameGenerator.isLetterboxedCutscene(topBarLuma: 0.25, bottomBarLuma: 0.30, centerLuma: 0.35))

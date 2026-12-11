@@ -225,7 +225,7 @@ final class CaptureManager {
 
     func toggleFrameGeneration() {
         settings.frameGenEnabled.toggle()
-        showToast(settings.frameGenEnabled ? "Frame Generation On (2x)" : "Frame Generation Off")
+        showToast(settings.frameGenEnabled ? "Frame Generation On" : "Frame Generation Off")
     }
 
     func toggleSplitScreenComparison() {

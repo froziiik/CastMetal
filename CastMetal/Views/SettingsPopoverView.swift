@@ -328,7 +328,7 @@ struct SettingsView: View {
     private var motionTab: some View {
         Form {
             Section("Frame Generation") {
-                Toggle("2x Frame Generation (⌘G)", isOn: $captureManager.settings.frameGenEnabled)
+                Toggle("Frame Generation (⌘G)", isOn: $captureManager.settings.frameGenEnabled)
 
                 Picker("Refresh Lock", selection: $captureManager.settings.targetRefreshRate) {
                     ForEach(RefreshRateLock.allCases) { rate in
@@ -340,6 +340,17 @@ struct SettingsView: View {
                     ForEach(FrameGenBackend.allCases) { backend in
                         Text(backend.rawValue).tag(backend)
                     }
+                }
+
+                if captureManager.settings.frameGenBackend == .metalWarp {
+                    Picker("Target", selection: $captureManager.settings.frameGenTarget) {
+                        ForEach(FrameGenTarget.allCases) { target in
+                            Text(target.rawValue).tag(target)
+                        }
+                    }
+                    .help("Adaptive targets the current display’s refresh rate, up to the Refresh Lock.")
+                } else {
+                    LabeledContent("Target", value: FrameGenTarget.double.rawValue)
                 }
 
                 sliderRow(

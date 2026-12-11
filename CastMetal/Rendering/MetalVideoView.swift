@@ -4,12 +4,15 @@ import QuartzCore
 import SwiftUI
 
 /// Direct `CAMetalLayer`-backed `NSView` for zero-latency frame presentation.
-final class MetalLayerHostView: NSView {
+final class MetalLayerHostView: NSView, @preconcurrency CAMetalDisplayLinkDelegate {
     var onDoubleClick: (() -> Void)?
     var onPointerActivity: (() -> Void)?
     var onNotchFractionChange: ((Float) -> Void)?
 
     private var trackingArea: NSTrackingArea?
+    private var displayLink: CAMetalDisplayLink?
+    private weak var renderer: MetalVideoRenderer?
+    private var displayPaced = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -50,6 +53,35 @@ final class MetalLayerHostView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateDrawableSize()
+        updateDisplayLink()
+    }
+
+    func configureDisplayLink(renderer: MetalVideoRenderer?, enabled: Bool) {
+        self.renderer = renderer
+        displayPaced = enabled
+        updateDisplayLink()
+    }
+
+    private func updateDisplayLink() {
+        guard displayPaced, window != nil, renderer != nil, let metalLayer else {
+            displayLink?.invalidate()
+            displayLink = nil
+            return
+        }
+        guard displayLink == nil else { return }
+        let link = CAMetalDisplayLink(metalLayer: metalLayer)
+        link.delegate = self
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        guard let rate = window?.screen?.maximumFramesPerSecond, rate > 0 else { return }
+        renderer?.presentDisplayFrame(
+            drawable: update.drawable,
+            timestamp: update.targetTimestamp,
+            displayRate: Double(rate)
+        )
     }
 
     override func updateTrackingAreas() {
@@ -102,6 +134,7 @@ final class MetalLayerHostView: NSView {
 
 struct MetalVideoView: NSViewRepresentable {
     let renderer: MetalVideoRenderer?
+    let displayPaced: Bool
     var onDoubleClick: () -> Void
     var onPointerActivity: () -> Void
 
@@ -116,6 +149,7 @@ struct MetalVideoView: NSViewRepresentable {
         view.onNotchFractionChange = { [weak renderer] fraction in
             renderer?.setTopNotchFraction(fraction)
         }
+        view.configureDisplayLink(renderer: renderer, enabled: displayPaced)
         return view
     }
 
@@ -131,10 +165,12 @@ struct MetalVideoView: NSViewRepresentable {
             }
             renderer.attach(layer: metalLayer)
         }
+        nsView.configureDisplayLink(renderer: renderer, enabled: displayPaced)
     }
 
     static func dismantleNSView(_ nsView: MetalLayerHostView, coordinator: ()) {
         nsView.onDoubleClick = nil
         nsView.onPointerActivity = nil
+        nsView.configureDisplayLink(renderer: nil, enabled: false)
     }
 }

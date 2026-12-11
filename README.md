@@ -4,7 +4,7 @@
 
 # CastMetal
 
-**Zero-latency native macOS HDMI / UVC capture card monitor with MetalFX upscaling, 2x motion-compensated frame generation, and XDR highlight boost.**
+**Zero-latency native macOS HDMI / UVC capture card monitor with MetalFX upscaling, adaptive motion-compensated frame generation, and XDR highlight boost.**
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/froziiik/CastMetal/releases/latest)
 [![Universal](https://img.shields.io/badge/Arch-Apple%20Silicon%20%26%20Intel-111111?style=flat-square)](https://github.com/froziiik/CastMetal/releases/latest)
@@ -36,10 +36,11 @@ CastMetal turns your MacBook or Apple Silicon Mac into a dedicated, distraction-
 - **HDMI RGB Range & Retro CRT:** Toggle RGB Limited (`16–235`) vs Full (`0–255`), contrast, vibrance, or enable an optional **Retro CRT** shader (scanlines, aperture grille, subtle curvature).
 - **Framing, Overscan & TATE Mode:** Switch between `16:9 Fit`, `Fill Below Notch`, and `Full Fill`, trim console overscan borders, zoom, or rotate `90° / 180° / 270°` for vertical arcade games.
 
-### 2x Motion-Compensated Frame Generation
-- **30 → 60 FPS & 60 → 120 FPS (`⌘G`):** GPU optical-flow estimation and bidirectional occlusion-aware warp synthesis at `t - 0.5`, plus an optional macOS 26+ `MTLFXFrameInterpolator` backend.
+### Motion-Compensated Frame Generation
+- **2×, 3×, 4×, or Adaptive (`⌘G`):** Choose a target under **Settings → Motion → Frame Generation** with the **Metal Optical Flow** engine. For example, 30 FPS can target 90 or 120 FPS, and 60 FPS can target 180 or 240 FPS. Adaptive targets the display’s refresh rate. The optional macOS 26+ MetalFX frame interpolator runs at 2×.
 - **HUD & Minimap Anti-Ghosting:** Automatic static-UI detection plus optional **Bottom-Left Minimap** and **Top-Right HUD** safe zones keep UI elements razor-sharp while the 3D world interpolates smoothly.
-- **Cutscene & Static Scene Auto-Pause:** Automatically pauses interpolation during letterboxed cutscenes, pause menus, and loading screens, with `60 / 90 / 120 Hz` refresh lock.
+- **Cutscene & Static Scene Auto-Pause:** Automatically pauses interpolation during letterboxed cutscenes, pause menus, and loading screens.
+- **Refresh Lock:** Cap the target at 60, 90, 120, 144, 160, 165, 180, 240, or 360 Hz. Actual output depends on the active display mode, capture rate, and GPU workload.
 
 ### Headphone Audio & Lip-Sync
 - **Dedicated Audio Output Routing:** Route console audio directly to wired/Bluetooth headphones, AirPods, or USB DACs independently of macOS system sound, with automatic `AVAudioEngine` hot-plug recovery.
@@ -58,7 +59,7 @@ CastMetal turns your MacBook or Apple Silicon Mac into a dedicated, distraction-
 flowchart LR
     A["HDMI / UVC Capture"] --> B["CVMetalTextureCache"]
     B --> C["Color & RGB Range"]
-    C --> D["2x Frame Gen\n(Optical Flow + HUD Mask)"]
+    C --> D["Frame Gen\n(Optical Flow + HUD Mask)"]
     D --> E["MetalFX Upscaler"]
     E --> F["CAS · De-Band · XDR · CRT"]
     F --> G["CAMetalLayer"]
@@ -75,7 +76,7 @@ flowchart LR
 | `⌘F` / Double-Click | Toggle Borderless Fullscreen (`Esc` to exit) |
 | `⌘P` | Toggle Picture-in-Picture Mode |
 | `⌘I` | Toggle Customizable FPS & Info HUD |
-| `⌘G` | Toggle 2x Frame Generation |
+| `⌘G` | Toggle Frame Generation |
 | `⌘\` | Toggle Live Before / After Split-Screen |
 | `⇧⌘R` | Start / Stop Full-Length Gameplay Recording (MP4) |
 | `⌘S` | Save Lossless PNG Screenshot (`~/Pictures/CastMetal/`) |
@@ -86,7 +87,7 @@ flowchart LR
 
 ## Installation
 
-1. Download **CastMetal-1.1.1-macOS.dmg** (or `.zip`) from the [Releases](https://github.com/froziiik/CastMetal/releases/latest) page.
+1. Download **CastMetal-1.1.2-macOS.dmg** (or `.zip`) from the [Releases](https://github.com/froziiik/CastMetal/releases/latest) page.
 2. Drag `CastMetal.app` into `/Applications`.
 3. Because builds are ad-hoc signed, if macOS Gatekeeper blocks the first launch, run:
    ```bash

@@ -5,6 +5,7 @@ struct TelemetryHUDView: View {
     let formatSummary: String
     let telemetry: TelemetrySnapshot
     let frameGenEnabled: Bool
+    let frameGenTarget: FrameGenTarget
     let hudSettings: HUDSettings
 
     private var hasAnyMetricRow: Bool {
@@ -26,7 +27,7 @@ struct TelemetryHUDView: View {
                     if frameGenEnabled {
                         switch telemetry.pauseReason {
                         case .none:
-                            badge("FG 2x", tint: .green)
+                            badge("FG \(frameGenTarget.rawValue)", tint: .green)
                         case .staticScene:
                             badge("FG PAUSED", tint: .orange)
                         case .cutscene:

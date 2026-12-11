@@ -12,16 +12,17 @@ enum RefreshRateLock: Int, Codable, CaseIterable, Identifiable, Sendable {
     case hz60 = 60
     case hz90 = 90
     case hz120 = 120
+    case hz144 = 144
+    case hz160 = 160
+    case hz165 = 165
+    case hz180 = 180
+    case hz240 = 240
+    case hz360 = 360
 
     var id: Int { rawValue }
 
     var label: String {
-        switch self {
-        case .auto: return "Auto"
-        case .hz60: return "60 Hz"
-        case .hz90: return "90 Hz"
-        case .hz120: return "120 Hz"
-        }
+        self == .auto ? "Auto" : "\(rawValue) Hz"
     }
 
     var frameIntervalSeconds: Double? {
@@ -35,6 +36,27 @@ enum FrameGenBackend: String, Codable, CaseIterable, Identifiable, Sendable {
     case metalFX = "MetalFX (macOS 26+)"
 
     var id: String { rawValue }
+}
+
+enum FrameGenTarget: String, Codable, CaseIterable, Identifiable, Sendable {
+    case double = "2×"
+    case triple = "3×"
+    case quadruple = "4×"
+    case adaptive = "Adaptive"
+
+    var id: String { rawValue }
+
+    func outputRate(inputRate: Double, displayRate: Double, refreshLock: RefreshRateLock) -> Double {
+        let requestedRate: Double
+        switch self {
+        case .double: requestedRate = inputRate * 2
+        case .triple: requestedRate = inputRate * 3
+        case .quadruple: requestedRate = inputRate * 4
+        case .adaptive: requestedRate = displayRate
+        }
+        let cap = refreshLock == .auto ? 360 : Double(refreshLock.rawValue)
+        return min(requestedRate, displayRate, cap)
+    }
 }
 
 enum AspectMode: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -122,6 +144,8 @@ struct RenderSettings: Codable, Equatable, Sendable {
     var staticSceneThreshold: Float = 0.0003
     var targetRefreshRate: RefreshRateLock = .auto
     var frameGenBackend: FrameGenBackend = .metalWarp
+    var frameGenTarget: FrameGenTarget = .double
+    var usesDisplayPacedFrameGen: Bool { frameGenEnabled && frameGenBackend == .metalWarp }
     var hudProtectionEnabled: Bool = true
     var protectBottomLeftHUD: Bool = true
     var protectTopRightHUD: Bool = true
@@ -166,6 +190,7 @@ struct RenderSettings: Codable, Equatable, Sendable {
         staticSceneThreshold = try c.decodeIfPresent(Float.self, forKey: .staticSceneThreshold) ?? 0.0003
         targetRefreshRate = try c.decodeIfPresent(RefreshRateLock.self, forKey: .targetRefreshRate) ?? .auto
         frameGenBackend = try c.decodeIfPresent(FrameGenBackend.self, forKey: .frameGenBackend) ?? .metalWarp
+        frameGenTarget = try c.decodeIfPresent(FrameGenTarget.self, forKey: .frameGenTarget) ?? .double
         hudProtectionEnabled = try c.decodeIfPresent(Bool.self, forKey: .hudProtectionEnabled) ?? true
         protectBottomLeftHUD = try c.decodeIfPresent(Bool.self, forKey: .protectBottomLeftHUD) ?? true
         protectTopRightHUD = try c.decodeIfPresent(Bool.self, forKey: .protectTopRightHUD) ?? true

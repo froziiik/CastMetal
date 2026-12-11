@@ -21,6 +21,49 @@ struct TelemetrySnapshot: Sendable {
     }
 }
 
+struct FramePacing {
+    private(set) var inputInterval: Double = 1.0 / 60
+    private var lastArrival: Double?
+    private var pairStart: Double = 0
+    private var nextPresentation: Double?
+    private var hasMeasuredInterval = false
+
+    /// Returns false when resuming after a gap, so the old capture frame isn't interpolated.
+    mutating func recordArrival(at time: Double) -> Bool {
+        defer { lastArrival = time }
+        guard let lastArrival, (0.001...0.25).contains(time - lastArrival) else {
+            pairStart = time
+            nextPresentation = nil
+            hasMeasuredInterval = false
+            return false
+        }
+        let measuredInterval = time - lastArrival
+        inputInterval = hasMeasuredInterval ? inputInterval + 0.15 * (measuredInterval - inputInterval) : measuredInterval
+        hasMeasuredInterval = true
+        let predicted = pairStart + inputInterval
+        // Follow changes in capture timing without making every USB arrival the phase clock.
+        let correction = (time - predicted) * 0.25
+        pairStart = min(time, max(time - inputInterval * 0.25, predicted + correction))
+        return true
+    }
+
+    /// Returns the phase for one display slot, or nil if this tick is too early.
+    mutating func phase(at time: Double, outputRate: Double, displayRate: Double, interpolates: Bool) -> Float? {
+        let interval = 1 / outputRate
+        let tolerance = 0.5 / displayRate
+        let deadline = nextPresentation ?? time
+        guard time + tolerance >= deadline else { return nil }
+        // Keep the fractional cadence between ticks and skip expired slots after stalls.
+        let nextSlot = floor(max(0, time + tolerance - deadline) / interval) + 1
+        nextPresentation = deadline + nextSlot * interval
+
+        guard interpolates, interval < inputInterval * 0.99 else { return 1 }
+        // A fresh pair begins one output slot after its previous real frame.
+        let progress = (time - pairStart + interval) / inputInterval
+        return Float(min(1, max(0, progress)))
+    }
+}
+
 private struct AspectUniforms {
     var scale: SIMD2<Float>
     var offset: SIMD2<Float>
@@ -57,7 +100,7 @@ private struct PostProcessUniforms {
 
 /// Multi-pass zero-latency Metal renderer:
 /// 1. Zero-copy `CVMetalTextureCache` ingest + RGB Limited/Full & color grading
-/// 2. Optional GPU optical-flow motion-compensated frame generation (2x FPS + HUD/Cutscene protection)
+/// 2. Optional GPU optical-flow motion-compensated frame generation with HUD and cutscene protection
 /// 3. Optional `MTLFXSpatialScaler` edge-aware Retina upscaling
 /// 4. Final presentation with CAS sharpening, 8-bit de-banding, 3D `.cube` LUT, perceptual XDR highlight boost,
 ///    optional Retro CRT shader, overscan crop/zoom/90° rotation, and live Before/After split-screen wipe.
@@ -72,6 +115,23 @@ final class MetalVideoRenderer: @unchecked Sendable {
     private let presentPipelineEDR: MTLRenderPipelineState
 
     private let frameGenerator: FrameGenerator?
+
+    // Capture and display encode on one command queue. The lock also protects the
+    // order of CPU submissions, so a newer capture cannot overwrite a pair mid-warp.
+    private let renderLock = NSLock()
+    private let pacedIngestSlots = DispatchSemaphore(value: 2)
+    private var framePacing = FramePacing()
+    private var lastFrameGenEnabled = false
+    private var lastFrameGenBackend = FrameGenBackend.metalWarp
+    private var needsDisplayClear = false
+
+    private struct PendingFrame {
+        let source: MTLTexture
+        let rawSource: MTLTexture
+        let pair: FrameGenerator.PreparedPair?
+        let frameStart: CFAbsoluteTime
+    }
+    private var pendingFrame: PendingFrame?
 
     private var spatialScaler: MTLFXSpatialScaler?
     private var upscaledTexture: MTLTexture?
@@ -485,10 +545,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
             current = newSettings
             return old
         }
-        if previous.frameGenEnabled != newSettings.frameGenEnabled ||
-           previous.frameGenBackend != newSettings.frameGenBackend {
-            frameGenerator?.resetHistory()
-        }
         if previous.lutPath != newSettings.lutPath {
             reloadLUTIfNeeded(path: newSettings.lutPath)
         }
@@ -523,6 +579,9 @@ final class MetalVideoRenderer: @unchecked Sendable {
     }
 
     func render(pixelBuffer: CVPixelBuffer) {
+        let arrival = CACurrentMediaTime()
+        renderLock.lock()
+        defer { renderLock.unlock() }
         if pausedLock.withLock({ $0 }) { return }
 
         let layerState = layerLock.withLock { $0 }
@@ -533,12 +592,29 @@ final class MetalVideoRenderer: @unchecked Sendable {
 
         let settings = settingsLock.withLock { $0 }
         let frameStart = CFAbsoluteTimeGetCurrent()
+        let paced = settings.usesDisplayPacedFrameGen
+
+        if lastFrameGenEnabled != settings.frameGenEnabled || lastFrameGenBackend != settings.frameGenBackend {
+            resetFrameHistory()
+            lastFrameGenEnabled = settings.frameGenEnabled
+            lastFrameGenBackend = settings.frameGenBackend
+        }
+        if paced, pacedIngestSlots.wait(timeout: .now()) != .success { return }
+        var submitted = false
+        defer {
+            if paced && !submitted { pacedIngestSlots.signal() }
+        }
 
         autoreleasepool {
             let width = CVPixelBufferGetWidth(pixelBuffer)
             let height = CVPixelBufferGetHeight(pixelBuffer)
             guard width > 0, height > 0 else { return }
 
+            if paced, !framePacing.recordArrival(at: arrival) {
+                frameGenerator?.resetHistory()
+            }
+
+            guard let ingestCmd = commandQueue.makeCommandBuffer() else { return }
             guard let currentTarget = frameGenerator?.prepareCurrentFrameTarget(
                 width: width,
                 height: height,
@@ -546,8 +622,6 @@ final class MetalVideoRenderer: @unchecked Sendable {
             ) else {
                 return
             }
-
-            guard let ingestCmd = commandQueue.makeCommandBuffer() else { return }
 
             // PASS 1: Graded ingest
             guard encodeIngestPass(
@@ -557,6 +631,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                 settings: settings,
                 rawBypass: false
             ) else {
+                resetFrameHistory()
                 return
             }
 
@@ -590,6 +665,22 @@ final class MetalVideoRenderer: @unchecked Sendable {
 
             latestSourceTexture = currentTarget
 
+            if paced, let frameGenerator {
+                let result = frameGenerator.encodePair(commandBuffer: ingestCmd, settings: settings)
+                pendingFrame = PendingFrame(
+                    source: currentTarget, rawSource: rawTexForSplit, pair: result.pair, frameStart: frameStart
+                )
+                needsDisplayClear = false
+                ingestCmd.addCompletedHandler { [pacedIngestSlots] _ in pacedIngestSlots.signal() }
+                ingestCmd.commit()
+                submitted = true
+                recordTelemetry(
+                    frameStart: frameStart, outputFramesProduced: 0,
+                    pauseReason: result.pauseReason, isMetalFXActive: nil
+                )
+                return
+            }
+
             var synthesizedTex: MTLTexture?
             var pauseReason: FrameGenPauseReason = .none
             if settings.frameGenEnabled, let frameGenerator {
@@ -616,7 +707,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
                     source: presentTexA,
                     rawSource: rawTexForSplit,
                     settings: settings,
-                    minimumDuration: nil
+                    minimumDuration: settings.targetRefreshRate.frameIntervalSeconds
                 )
                 attachGPUCompletionTiming(commandBuffer: ingestCmd, frameStart: frameStart)
                 ingestCmd.commit()
@@ -677,7 +768,61 @@ final class MetalVideoRenderer: @unchecked Sendable {
         }
     }
 
+    func presentDisplayFrame(drawable: CAMetalDrawable, timestamp: Double, displayRate: Double) {
+        guard renderLock.try() else { return }
+        defer { renderLock.unlock() }
+
+        let layerState = layerLock.withLock { $0 }
+        let settings = settingsLock.withLock { $0 }
+        guard settings.usesDisplayPacedFrameGen, layerState.layer === drawable.layer else { return }
+
+        if needsDisplayClear {
+            guard let commandBuffer = commandQueue.makeCommandBuffer(),
+                  encodeClear(drawable: drawable, commandBuffer: commandBuffer) else { return }
+            needsDisplayClear = false
+            commandBuffer.commit()
+            drawable.present()
+            return
+        }
+
+        guard !pausedLock.withLock({ $0 }), let frame = pendingFrame else { return }
+
+        let targetRate = settings.frameGenTarget.outputRate(
+            inputRate: 1 / framePacing.inputInterval, displayRate: displayRate, refreshLock: settings.targetRefreshRate
+        )
+        guard let phase = framePacing.phase(
+            at: timestamp, outputRate: targetRate, displayRate: displayRate, interpolates: frame.pair != nil
+        ), let commandBuffer = commandQueue.makeCommandBuffer() else { return }
+
+        var source = frame.source
+        if phase < 1, let pair = frame.pair {
+            source = frameGenerator?.encodeWarp(
+                commandBuffer: commandBuffer, pair: pair, settings: settings, phase: phase,
+                highRate: targetRate * framePacing.inputInterval >= 2.5
+            ) ?? (phase < 0.5 ? pair.previous : pair.current)
+        }
+
+        let (presentTexture, usedFX) = encodeOptionalSpatialUpscale(
+            commandBuffer: commandBuffer, source: source, targetWidth: drawable.texture.width,
+            targetHeight: drawable.texture.height, enabled: settings.metalFXUpscalingEnabled
+        )
+        guard encodeDrawable(
+            drawable, commandBuffer: commandBuffer, topNotchFraction: layerState.topNotchFraction,
+            source: presentTexture, rawSource: frame.rawSource, settings: settings
+        ) else { return }
+        if phase >= 1 { pendingFrame = nil }
+        attachGPUCompletionTiming(commandBuffer: commandBuffer, frameStart: frame.frameStart)
+        commandBuffer.commit()
+        drawable.present()
+        telemetryLock.withLock { state in
+            state.outputFrameCount += 1
+            state.isMetalFXActive = usedFX
+        }
+    }
+
     func captureLatestCGImage() -> CGImage? {
+        renderLock.lock()
+        defer { renderLock.unlock() }
         guard let sourceTex = latestSourceTexture else { return nil }
         let width = sourceTex.width
         let height = sourceTex.height
@@ -745,30 +890,46 @@ final class MetalVideoRenderer: @unchecked Sendable {
     }
 
     func clear() {
-        frameGenerator?.resetHistory()
+        renderLock.lock()
+        defer { renderLock.unlock() }
+        resetFrameHistory()
         latestSourceTexture = nil
 
+        if settingsLock.withLock({ $0.usesDisplayPacedFrameGen }) {
+            needsDisplayClear = true
+            return
+        }
         guard let metalLayer = layerLock.withLock({ $0 }).layer else { return }
         let drawableSize = metalLayer.drawableSize
         guard drawableSize.width >= 1, drawableSize.height >= 1 else { return }
 
         autoreleasepool {
             guard let drawable = metalLayer.nextDrawable(),
-                  let commandBuffer = commandQueue.makeCommandBuffer() else {
+                  let commandBuffer = commandQueue.makeCommandBuffer(),
+                  encodeClear(drawable: drawable, commandBuffer: commandBuffer) else {
                 return
-            }
-            let renderPass = MTLRenderPassDescriptor()
-            renderPass.colorAttachments[0].texture = drawable.texture
-            renderPass.colorAttachments[0].loadAction = .clear
-            renderPass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
-            renderPass.colorAttachments[0].storeAction = .store
-
-            if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) {
-                encoder.endEncoding()
             }
             commandBuffer.present(drawable)
             commandBuffer.commit()
         }
+    }
+
+    private func resetFrameHistory() {
+        frameGenerator?.resetHistory()
+        framePacing = FramePacing()
+        pendingFrame = nil
+        needsDisplayClear = false
+    }
+
+    private func encodeClear(drawable: CAMetalDrawable, commandBuffer: MTLCommandBuffer) -> Bool {
+        let renderPass = MTLRenderPassDescriptor()
+        renderPass.colorAttachments[0].texture = drawable.texture
+        renderPass.colorAttachments[0].loadAction = .clear
+        renderPass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        renderPass.colorAttachments[0].storeAction = .store
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) else { return false }
+        encoder.endEncoding()
+        return true
     }
 
     // MARK: - Pipeline Passes
@@ -922,7 +1083,27 @@ final class MetalVideoRenderer: @unchecked Sendable {
         settings: RenderSettings,
         minimumDuration: CFTimeInterval?
     ) {
-        guard let drawable = metalLayer.nextDrawable() else { return }
+        guard let drawable = metalLayer.nextDrawable(),
+              encodeDrawable(
+                  drawable, commandBuffer: commandBuffer, topNotchFraction: topNotchFraction,
+                  source: source, rawSource: rawSource, settings: settings
+              ) else { return }
+
+        if let minimumDuration, minimumDuration > 0 {
+            commandBuffer.present(drawable, afterMinimumDuration: minimumDuration)
+        } else {
+            commandBuffer.present(drawable)
+        }
+    }
+
+    private func encodeDrawable(
+        _ drawable: CAMetalDrawable,
+        commandBuffer: MTLCommandBuffer,
+        topNotchFraction: Float,
+        source: MTLTexture,
+        rawSource: MTLTexture,
+        settings: RenderSettings
+    ) -> Bool {
 
         let effectiveWidth = settings.rotation.swapsDimensions ? Float(source.height) : Float(source.width)
         let effectiveHeight = settings.rotation.swapsDimensions ? Float(source.width) : Float(source.height)
@@ -972,22 +1153,16 @@ final class MetalVideoRenderer: @unchecked Sendable {
         renderPass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         renderPass.colorAttachments[0].storeAction = .store
 
-        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) {
-            encoder.setRenderPipelineState(isEDRDrawable ? presentPipelineEDR : presentPipelineSDR)
-            encoder.setVertexBytes(&aspectUniforms, length: MemoryLayout<AspectUniforms>.stride, index: 0)
-            encoder.setFragmentTexture(source, index: 0)
-            encoder.setFragmentTexture(rawSource, index: 1)
-            encoder.setFragmentTexture(activeLUT ?? identityLUTTexture, index: 2)
-            encoder.setFragmentBytes(&postUniforms, length: MemoryLayout<PostProcessUniforms>.stride, index: 0)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-            encoder.endEncoding()
-        }
-
-        if let minimumDuration, minimumDuration > 0 {
-            commandBuffer.present(drawable, afterMinimumDuration: minimumDuration)
-        } else {
-            commandBuffer.present(drawable)
-        }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) else { return false }
+        encoder.setRenderPipelineState(isEDRDrawable ? presentPipelineEDR : presentPipelineSDR)
+        encoder.setVertexBytes(&aspectUniforms, length: MemoryLayout<AspectUniforms>.stride, index: 0)
+        encoder.setFragmentTexture(source, index: 0)
+        encoder.setFragmentTexture(rawSource, index: 1)
+        encoder.setFragmentTexture(activeLUT ?? identityLUTTexture, index: 2)
+        encoder.setFragmentBytes(&postUniforms, length: MemoryLayout<PostProcessUniforms>.stride, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        encoder.endEncoding()
+        return true
     }
 
     // MARK: - Helpers & Telemetry
@@ -1008,7 +1183,7 @@ final class MetalVideoRenderer: @unchecked Sendable {
         frameStart: CFAbsoluteTime,
         outputFramesProduced: Int,
         pauseReason: FrameGenPauseReason,
-        isMetalFXActive: Bool
+        isMetalFXActive: Bool?
     ) {
         let snapshot: TelemetrySnapshot? = telemetryLock.withLock { state in
             let frameDeltaMs = (frameStart - state.lastInputTime) * 1000.0
@@ -1023,7 +1198,9 @@ final class MetalVideoRenderer: @unchecked Sendable {
             state.inputFrameCount += 1
             state.outputFrameCount += outputFramesProduced
             state.pauseReason = pauseReason
-            state.isMetalFXActive = isMetalFXActive
+            if let isMetalFXActive {
+                state.isMetalFXActive = isMetalFXActive
+            }
 
             let elapsed = frameStart - state.lastReportTime
             guard elapsed >= 0.5 else { return nil }

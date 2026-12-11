@@ -2,6 +2,7 @@ import Foundation
 import Metal
 import MetalFX
 import simd
+import os
 
 enum FrameGenPauseReason: String, Sendable {
     case none
@@ -13,7 +14,8 @@ private struct WarpProtectionUniforms {
     var hudProtectionEnabled: Float
     var protectBottomLeft: Float
     var protectTopRight: Float
-    var padding: Float = 0
+    var phase: Float
+    var highRate: Float
 }
 
 /// Motion-compensated GPU frame generator supporting:
@@ -31,8 +33,25 @@ final class FrameGenerator: @unchecked Sendable {
     private var currentTexture: MTLTexture?
     private var motionTexture: MTLTexture?
     private var synthesizedTexture: MTLTexture?
-    // 256 motion cells + 16 top-bar luma + 16 bottom-bar luma + 16 center luma = 304 floats
-    private var analysisSummaryBuffer: MTLBuffer?
+    private struct SceneAnalysis {
+        var generation = 0
+        var motion: Float?
+        var letterboxed = false
+    }
+
+    private let sceneAnalysis = OSAllocatedUnfairLock(initialState: SceneAnalysis())
+
+    // Each buffer is written by one GPU command and read only by its completion handler.
+    private struct SceneSummary: @unchecked Sendable {
+        let buffer: MTLBuffer
+    }
+
+    struct PreparedPair {
+        let previous: MTLTexture
+        let current: MTLTexture
+        let flow: MTLTexture
+        let output: MTLTexture
+    }
 
     private var metalFXInterpolatorBox: AnyObject?
     private var metalFXNeedsHistoryReset = true
@@ -42,7 +61,6 @@ final class FrameGenerator: @unchecked Sendable {
     private var configuredHeight: Int = 0
     private var configuredPixelFormat: MTLPixelFormat = .rgba16Float
     private var hasPreviousFrame = false
-    private(set) var lastMeanMotion: Float = 0
 
     static let shaderSource = """
     #include <metal_stdlib>
@@ -52,7 +70,8 @@ final class FrameGenerator: @unchecked Sendable {
         float hudProtectionEnabled;
         float protectBottomLeft;
         float protectTopRight;
-        float padding;
+        float phase;
+        float highRate;
     };
 
     inline float luma(float3 rgb) {
@@ -145,7 +164,7 @@ final class FrameGenerator: @unchecked Sendable {
         }
     }
 
-    // Bidirectional motion-compensated synthesis at t = 0.5 with HUD/minimap anti-ghosting protection.
+    // Bidirectional motion-compensated synthesis at the requested phase with HUD/minimap anti-ghosting protection.
     kernel void synthesizeIntermediateFrame(
         texture2d<float, access::sample> prevTex [[texture(0)]],
         texture2d<float, access::sample> currTex [[texture(1)]],
@@ -188,13 +207,19 @@ final class FrameGenerator: @unchecked Sendable {
             hudMask = max(hudMask, staticUI);
         }
 
-        // Warp prev forward and curr backward
-        float3 prevWarped = prevTex.sample(s, clamp(uv - 0.5 * flow, 0.0, 1.0)).rgb;
-        float3 currWarped = currTex.sample(s, clamp(uv + 0.5 * flow, 0.0, 1.0)).rgb;
+        float t = prot.phase;
+        float3 prevWarped = prevTex.sample(s, clamp(uv - t * flow, 0.0, 1.0)).rgb;
+        float3 currWarped = currTex.sample(s, clamp(uv + (1.0 - t) * flow, 0.0, 1.0)).rgb;
 
         float diff = length(prevWarped - currWarped);
         float cutWeight = smoothstep(0.18, 0.45, diff);
-        float3 interpolated = mix(0.5 * (prevWarped + currWarped), currRaw, cutWeight);
+        if (prot.highRate > 0.5) {
+            float2 flowCells = abs(flow) * float2(flowTex.get_width(), flowTex.get_height());
+            float displacement = max(flowCells.x, flowCells.y);
+            cutWeight = max(smoothstep(0.12, 0.32, diff), smoothstep(4.5, 6.0, displacement));
+        }
+        float3 nearest = t < 0.5 ? prevRaw : currRaw;
+        float3 interpolated = mix(mix(prevWarped, currWarped, t), nearest, cutWeight);
 
         // Keep protected HUD pixels completely sharp and artifact-free
         float3 finalRGB = mix(interpolated, currRaw, hudMask);
@@ -217,10 +242,6 @@ final class FrameGenerator: @unchecked Sendable {
         self.flowPipeline = flowPipeline
         self.motionReducePipeline = motionReducePipeline
         self.warpPipeline = warpPipeline
-        self.analysisSummaryBuffer = device.makeBuffer(
-            length: 304 * MemoryLayout<Float>.stride,
-            options: .storageModeShared
-        )
     }
 
     static func isStaticScene(meanMotion: Float, threshold: Float) -> Bool {
@@ -249,7 +270,9 @@ final class FrameGenerator: @unchecked Sendable {
     func resetHistory() {
         hasPreviousFrame = false
         metalFXNeedsHistoryReset = true
-        lastMeanMotion = 0
+        sceneAnalysis.withLock { state in
+            state = SceneAnalysis(generation: state.generation + 1)
+        }
     }
 
     func prepareCurrentFrameTarget(width: Int, height: Int, pixelFormat: MTLPixelFormat) -> MTLTexture? {
@@ -262,11 +285,11 @@ final class FrameGenerator: @unchecked Sendable {
         return currentTexture
     }
 
-    /// Encodes optical flow + intermediate frame synthesis at `t - 0.5`.
-    func encodeSynthesis(
+    /// Computes flow once for a capture pair. Subsequent display ticks reuse these textures.
+    func encodePair(
         commandBuffer: MTLCommandBuffer,
         settings: RenderSettings
-    ) -> (texture: MTLTexture?, pauseReason: FrameGenPauseReason) {
+    ) -> (pair: PreparedPair?, pauseReason: FrameGenPauseReason) {
         defer { hasPreviousFrame = true }
 
         guard hasPreviousFrame,
@@ -274,85 +297,111 @@ final class FrameGenerator: @unchecked Sendable {
               let currTex = currentTexture,
               let flowTex = motionTexture,
               let outTex = synthesizedTexture,
-              let summaryBuf = analysisSummaryBuffer else {
+              let flowEncoder = commandBuffer.makeComputeCommandEncoder() else {
             return (nil, .none)
         }
 
-        // Zero-stall readback of previous frame's motion & letterbox analysis
-        let ptr = summaryBuf.contents().assumingMemoryBound(to: Float.self)
-        let activeMotion = Self.activeRegionMotion(from: ptr, count: 256)
-        lastMeanMotion = activeMotion
+        let analysis = sceneAnalysis.withLock { $0 }
+        flowEncoder.setComputePipelineState(flowPipeline)
+        flowEncoder.setTexture(prevTex, index: 0)
+        flowEncoder.setTexture(currTex, index: 1)
+        flowEncoder.setTexture(flowTex, index: 2)
+        dispatch2D(encoder: flowEncoder, pipeline: flowPipeline, width: flowTex.width, height: flowTex.height)
+        flowEncoder.endEncoding()
 
-        var topSum: Float = 0
-        var bottomSum: Float = 0
-        var centerSum: Float = 0
-        for i in 0..<16 {
-            topSum += ptr[256 + i]
-            bottomSum += ptr[272 + i]
-            centerSum += ptr[288 + i]
-        }
-        let topLuma = topSum / 16.0
-        let bottomLuma = bottomSum / 16.0
-        let centerLuma = centerSum / 16.0
+        if let buffer = device.makeBuffer(length: 304 * MemoryLayout<Float>.stride, options: .storageModeShared),
+           let encoder = commandBuffer.makeComputeCommandEncoder() {
+            let summary = SceneSummary(buffer: buffer)
+            encoder.setComputePipelineState(motionReducePipeline)
+            encoder.setTexture(flowTex, index: 0)
+            encoder.setTexture(currTex, index: 1)
+            encoder.setBuffer(summary.buffer, offset: 0, index: 0)
+            dispatch2D(encoder: encoder, pipeline: motionReducePipeline, width: 16, height: 16)
+            encoder.endEncoding()
 
-        // Always update optical flow + letterbox analysis so resume is instant
-        if let flowEncoder = commandBuffer.makeComputeCommandEncoder() {
-            flowEncoder.setComputePipelineState(flowPipeline)
-            flowEncoder.setTexture(prevTex, index: 0)
-            flowEncoder.setTexture(currTex, index: 1)
-            flowEncoder.setTexture(flowTex, index: 2)
-            dispatch2D(encoder: flowEncoder, pipeline: flowPipeline, width: flowTex.width, height: flowTex.height)
-
-            flowEncoder.setComputePipelineState(motionReducePipeline)
-            flowEncoder.setTexture(flowTex, index: 0)
-            flowEncoder.setTexture(currTex, index: 1)
-            flowEncoder.setBuffer(summaryBuf, offset: 0, index: 0)
-            dispatch2D(encoder: flowEncoder, pipeline: motionReducePipeline, width: 16, height: 16)
-            flowEncoder.endEncoding()
+            commandBuffer.addCompletedHandler { [weak self] buffer in
+                guard buffer.status == .completed, let self else { return }
+                self.updateSceneAnalysis(from: summary.buffer, generation: analysis.generation)
+            }
         }
 
-        // 1. Cutscene Letterbox Auto-Pause
-        if settings.cutsceneAutoPauseEnabled,
-           Self.isLetterboxedCutscene(topBarLuma: topLuma, bottomBarLuma: bottomLuma, centerLuma: centerLuma) {
+        // Use the last completed analysis without waiting for the GPU.
+        if settings.cutsceneAutoPauseEnabled, analysis.letterboxed {
             return (nil, .cutscene)
         }
-
-        // 2. Static Scene Auto-Pause
-        if Self.isStaticScene(meanMotion: activeMotion, threshold: settings.staticSceneThreshold) {
+        if let motion = analysis.motion,
+           Self.isStaticScene(meanMotion: motion, threshold: settings.staticSceneThreshold) {
             return (nil, .staticScene)
         }
 
-        // 3. Optional macOS 26+ MetalFX Frame Interpolator path
+        return (PreparedPair(previous: prevTex, current: currTex, flow: flowTex, output: outTex), .none)
+    }
+
+    private func updateSceneAnalysis(from summary: MTLBuffer, generation: Int) {
+        let cells = summary.contents().assumingMemoryBound(to: Float.self)
+        let motion = Self.activeRegionMotion(from: cells)
+        var top: Float = 0
+        var bottom: Float = 0
+        var center: Float = 0
+        for index in 0..<16 {
+            top += cells[256 + index]
+            bottom += cells[272 + index]
+            center += cells[288 + index]
+        }
+        let letterboxed = Self.isLetterboxedCutscene(
+            topBarLuma: top / 16, bottomBarLuma: bottom / 16, centerLuma: center / 16
+        )
+        sceneAnalysis.withLock { state in
+            guard state.generation == generation else { return }
+            state.motion = motion
+            state.letterboxed = letterboxed
+        }
+    }
+
+    func encodeSynthesis(
+        commandBuffer: MTLCommandBuffer,
+        settings: RenderSettings
+    ) -> (texture: MTLTexture?, pauseReason: FrameGenPauseReason) {
+        let result = encodePair(commandBuffer: commandBuffer, settings: settings)
+        guard let pair = result.pair else { return (nil, result.pauseReason) }
+
         if settings.frameGenBackend == .metalFX,
            encodeMetalFXInterpolation(
                commandBuffer: commandBuffer,
-               prevTex: prevTex,
-               currTex: currTex,
-               flowTex: flowTex,
-               outTex: outTex
+               prevTex: pair.previous,
+               currTex: pair.current,
+               flowTex: pair.flow,
+               outTex: pair.output
            ) {
-            return (outTex, .none)
+            return (pair.output, .none)
         }
+        return (encodeWarp(commandBuffer: commandBuffer, pair: pair, settings: settings, phase: 0.5), .none)
+    }
 
-        // 4. Primary bidirectional motion-compensated Metal warp with HUD anti-ghosting
-        var prot = WarpProtectionUniforms(
+    func encodeWarp(
+        commandBuffer: MTLCommandBuffer,
+        pair: PreparedPair,
+        settings: RenderSettings,
+        phase: Float,
+        highRate: Bool = false
+    ) -> MTLTexture? {
+        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return nil }
+        var protection = WarpProtectionUniforms(
             hudProtectionEnabled: settings.hudProtectionEnabled ? 1.0 : 0.0,
             protectBottomLeft: settings.protectBottomLeftHUD ? 1.0 : 0.0,
-            protectTopRight: settings.protectTopRightHUD ? 1.0 : 0.0
+            protectTopRight: settings.protectTopRightHUD ? 1.0 : 0.0,
+            phase: phase,
+            highRate: highRate ? 1.0 : 0.0
         )
-
-        if let warpEncoder = commandBuffer.makeComputeCommandEncoder() {
-            warpEncoder.setComputePipelineState(warpPipeline)
-            warpEncoder.setTexture(prevTex, index: 0)
-            warpEncoder.setTexture(currTex, index: 1)
-            warpEncoder.setTexture(flowTex, index: 2)
-            warpEncoder.setTexture(outTex, index: 3)
-            warpEncoder.setBytes(&prot, length: MemoryLayout<WarpProtectionUniforms>.stride, index: 0)
-            dispatch2D(encoder: warpEncoder, pipeline: warpPipeline, width: outTex.width, height: outTex.height)
-            warpEncoder.endEncoding()
-        }
-
-        return (outTex, .none)
+        encoder.setComputePipelineState(warpPipeline)
+        encoder.setTexture(pair.previous, index: 0)
+        encoder.setTexture(pair.current, index: 1)
+        encoder.setTexture(pair.flow, index: 2)
+        encoder.setTexture(pair.output, index: 3)
+        encoder.setBytes(&protection, length: MemoryLayout<WarpProtectionUniforms>.stride, index: 0)
+        dispatch2D(encoder: encoder, pipeline: warpPipeline, width: pair.output.width, height: pair.output.height)
+        encoder.endEncoding()
+        return pair.output
     }
 
     private func encodeMetalFXInterpolation(
@@ -409,9 +458,8 @@ final class FrameGenerator: @unchecked Sendable {
         configuredWidth = width
         configuredHeight = height
         configuredPixelFormat = pixelFormat
-        hasPreviousFrame = false
+        resetHistory()
         metalFXInterpolatorBox = nil
-        metalFXNeedsHistoryReset = true
 
         let colorDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: pixelFormat,

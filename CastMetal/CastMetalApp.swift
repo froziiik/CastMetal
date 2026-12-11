@@ -56,7 +56,7 @@ struct CastMetalApp: App {
 
                 Button(captureManager.settings.frameGenEnabled
                        ? "Disable Frame Generation"
-                       : "Enable Frame Generation (2x)") {
+                       : "Enable Frame Generation") {
                     captureManager.toggleFrameGeneration()
                 }
                 .keyboardShortcut("g", modifiers: .command)
@@ -156,7 +156,7 @@ struct CastMetalApp: App {
             Divider()
 
             Toggle("Info HUD", isOn: $hudSettings.isVisible)
-            Toggle("2x Frame Generation", isOn: $captureManager.settings.frameGenEnabled)
+            Toggle("Frame Generation", isOn: $captureManager.settings.frameGenEnabled)
 
             Menu("View") {
                 Button(fullscreenController.isFullscreen ? "Exit Borderless Fullscreen" : "Borderless Fullscreen") {

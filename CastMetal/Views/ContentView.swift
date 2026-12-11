@@ -13,6 +13,7 @@ struct ContentView: View {
             // Pure, unobstructed zero-latency Metal video surface
             MetalVideoView(
                 renderer: captureManager.renderer,
+                displayPaced: captureManager.settings.usesDisplayPacedFrameGen,
                 onDoubleClick: {
                     fullscreenController.toggle()
                 },
@@ -136,6 +137,8 @@ struct ContentView: View {
                     formatSummary: captureManager.activeFormatSummary,
                     telemetry: captureManager.telemetry,
                     frameGenEnabled: captureManager.settings.frameGenEnabled,
+                    frameGenTarget: captureManager.settings.frameGenBackend == .metalWarp
+                        ? captureManager.settings.frameGenTarget : .double,
                     hudSettings: hudSettings
                 )
                 .padding(.top, (hudSettings.corner == .topLeft || hudSettings.corner == .topRight) ? topInset : 0)
